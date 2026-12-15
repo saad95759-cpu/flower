@@ -77,6 +77,12 @@
       display: block;
       background: var(--bg-pure);
       z-index: 0;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    #scene-canvas.is-dragging {
+      cursor: grabbing;
     }
 
     /* Overlay shell */
@@ -408,6 +414,88 @@
       width: min(210px, 48vw);
       height: auto;
       filter: drop-shadow(0 0 22px rgba(255, 62, 165, 0.45));
+      animation: fallback-shadow-pulse 6s ease-in-out infinite;
+    }
+
+    .fallback-flower-group {
+      transform-origin: 110px 110px;
+      animation: fallback-flower-motion 18s ease-in-out infinite;
+    }
+
+    .fallback-glow {
+      transform-origin: 110px 96px;
+      animation: fallback-glow-pulse 6s ease-in-out infinite;
+    }
+
+    @keyframes fallback-flower-motion {
+      0% {
+        transform: rotate(0deg) scale(0.98) translateY(0px);
+      }
+      25% {
+        transform: rotate(4.5deg) scale(1.035) translateY(-4px);
+      }
+      50% {
+        transform: rotate(0deg) scale(0.99) translateY(1px);
+      }
+      75% {
+        transform: rotate(-4.5deg) scale(1.03) translateY(-3px);
+      }
+      100% {
+        transform: rotate(0deg) scale(0.98) translateY(0px);
+      }
+    }
+
+    @keyframes fallback-glow-pulse {
+      0%, 100% {
+        opacity: 0.28;
+        transform: scale(0.93);
+      }
+      50% {
+        opacity: 0.62;
+        transform: scale(1.08);
+      }
+    }
+
+    @keyframes fallback-shadow-pulse {
+      0%, 100% {
+        filter: drop-shadow(0 0 18px rgba(255, 62, 165, 0.36));
+      }
+      50% {
+        filter: drop-shadow(0 0 32px rgba(255, 98, 184, 0.72));
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .fallback-rose {
+        animation-duration: 15s;
+      }
+
+      .fallback-flower-group {
+        animation-duration: 40s;
+      }
+
+      .fallback-glow {
+        animation-duration: 15s;
+      }
+    }
+
+    .scene-loading {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 92px 24px 235px;
+      pointer-events: none;
+      font-size: 12px;
+      color: var(--text-muted);
+      letter-spacing: 0.01em;
+    }
+
+    .scene-loading.is-hidden,
+    body.fallback-active .scene-loading {
+      display: none;
     }
 
     .fallback-note {
@@ -543,23 +631,28 @@
         padding: 40px 350px 145px 260px;
       }
 
+      .scene-loading {
+        padding: 40px 350px 145px 260px;
+      }
+
       .fallback-rose {
         width: 240px;
       }
     }
   </style>
 
-  <!-- ESM Import Map for Three.js from unpkg CDN -->
+  <!-- ESM Import Map for local Three.js module -->
   <script type="importmap">
   {
     "imports": {
-      "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      "three": "./three.module.js"
     }
   }
   </script>
 </head>
 <body>
   <canvas id="scene-canvas" aria-label="وردة ثلاثية الأبعاد مكونة من عبارات عربية مضيئة"></canvas>
+  <div class="scene-loading" id="scene-loading" role="status" aria-live="polite">بحمّل الوردة…</div>
 
   <!-- Lightweight Arabic fallback visual when WebGL or Three.js CDN is unavailable -->
   <div class="webgl-fallback" id="webgl-fallback" aria-hidden="true">
@@ -575,16 +668,18 @@
           <stop offset="100%" stop-color="#198754" />
         </linearGradient>
       </defs>
-      <circle cx="110" cy="96" r="76" fill="url(#fb-glow)" opacity="0.38" />
-      <path d="M110 132 C106 168 114 202 108 242" stroke="url(#fb-stem)" stroke-width="6" stroke-linecap="round" />
-      <path d="M110 176 C136 168 158 152 164 138 C146 144 128 156 110 176 Z" fill="#32d97c" opacity="0.88" />
-      <path d="M109 196 C82 190 60 174 54 160 C72 166 90 178 109 196 Z" fill="#2cc970" opacity="0.85" />
-      <ellipse cx="78" cy="100" rx="34" ry="44" transform="rotate(-28 78 100)" fill="#d62d8b" opacity="0.82" />
-      <ellipse cx="142" cy="100" rx="34" ry="44" transform="rotate(28 142 100)" fill="#d62d8b" opacity="0.82" />
-      <ellipse cx="90" cy="86" rx="30" ry="42" transform="rotate(-14 90 86)" fill="#ff4fae" opacity="0.9" />
-      <ellipse cx="130" cy="86" rx="30" ry="42" transform="rotate(14 130 86)" fill="#ff4fae" opacity="0.9" />
-      <ellipse cx="110" cy="78" rx="28" ry="42" fill="#ff78c6" opacity="0.96" />
-      <text x="110" y="88" text-anchor="middle" fill="#ffffff" font-size="22" font-weight="700" direction="rtl">أحبك</text>
+      <circle class="fallback-glow" cx="110" cy="96" r="76" fill="url(#fb-glow)" opacity="0.38" />
+      <g class="fallback-flower-group">
+        <path d="M110 132 C106 168 114 202 108 242" stroke="url(#fb-stem)" stroke-width="6" stroke-linecap="round" />
+        <path d="M110 176 C136 168 158 152 164 138 C146 144 128 156 110 176 Z" fill="#32d97c" opacity="0.88" />
+        <path d="M109 196 C82 190 60 174 54 160 C72 166 90 178 109 196 Z" fill="#2cc970" opacity="0.85" />
+        <ellipse cx="78" cy="100" rx="34" ry="44" transform="rotate(-28 78 100)" fill="#d62d8b" opacity="0.82" />
+        <ellipse cx="142" cy="100" rx="34" ry="44" transform="rotate(28 142 100)" fill="#d62d8b" opacity="0.82" />
+        <ellipse cx="90" cy="86" rx="30" ry="42" transform="rotate(-14 90 86)" fill="#ff4fae" opacity="0.9" />
+        <ellipse cx="130" cy="86" rx="30" ry="42" transform="rotate(14 130 86)" fill="#ff4fae" opacity="0.9" />
+        <ellipse cx="110" cy="78" rx="28" ry="42" fill="#ff78c6" opacity="0.96" />
+        <text x="110" y="88" text-anchor="middle" fill="#ffffff" font-size="22" font-weight="700" direction="rtl">أحبك</text>
+      </g>
     </svg>
     <div class="fallback-note" id="fallback-note">وردة الكلمات العربية · عرض مبسّط</div>
   </div>
@@ -912,7 +1007,19 @@
         lastActiveHighlightPos = pos;
       }
 
+      let loadingHidden = false;
+      function hideLoading() {
+        if (loadingHidden) return;
+        loadingHidden = true;
+        const loadingEl = document.getElementById('scene-loading');
+        if (loadingEl) {
+          loadingEl.classList.add('is-hidden');
+          loadingEl.setAttribute('aria-hidden', 'true');
+        }
+      }
+
       function showFallback() {
+        hideLoading();
         document.body.classList.add('fallback-active');
         const fb = document.getElementById('webgl-fallback');
         if (fb) fb.removeAttribute('aria-hidden');
@@ -930,6 +1037,7 @@
         totalLanguages,
         updateStats,
         highlightEditorPhrase,
+        hideLoading,
         showFallback
       };
     })();
@@ -961,8 +1069,12 @@
     let THREE = null;
     try {
       THREE = await import('three');
-    } catch (_err) {
-      if (UI) UI.showFallback();
+    } catch (_localErr) {
+      try {
+        THREE = await import('https://unpkg.com/three@0.160.0/build/three.module.js');
+      } catch (_cdnErr) {
+        if (UI) UI.showFallback();
+      }
     }
 
     sceneInit: {
@@ -981,8 +1093,8 @@
 
     const parsedLines = parseInt(urlParams.get('lines'), 10);
     const isNarrowViewport = () => window.innerWidth < 768;
-    // Responsive sprite counts: 21,600 on desktop (20k-22,186), 9,200 on phones (8k-10k)
-    const DEFAULT_SPRITE_COUNT = isNarrowViewport() ? 9200 : 21600;
+    // Responsive sprite counts: 21,600 on desktop (20k-22,186), 6,500 on phones for smooth FPS
+    const DEFAULT_SPRITE_COUNT = isNarrowViewport() ? 6500 : 21600;
     const TOTAL_SPRITES = Number.isFinite(parsedLines) && parsedLines > 0
       ? Math.max(400, Math.min(25000, parsedLines))
       : DEFAULT_SPRITE_COUNT;
@@ -1021,33 +1133,49 @@
     }
 
     // -------------------------------------------------------------------------
+    // Release backing 2D canvas memory once Three.js uploads the texture to GPU
+    // -------------------------------------------------------------------------
+    function releaseCanvasAfterUpload(texture, canvasEl) {
+      texture.onUpdate = () => {
+        texture.onUpdate = null;
+        canvasEl.width = 0;
+        canvasEl.height = 0;
+        texture.image = null;
+      };
+    }
+
+    // -------------------------------------------------------------------------
     // Pre-render each Arabic phrase into its own high-clarity 2D CanvasTexture
     // Includes a soft elliptical alpha falloff so sprite corners never appear.
+    // Scaled by texScale (2.6x on desktop -> 218px font / 374px height;
+    // 2x on narrow screens -> 168px font / 288px height).
     // -------------------------------------------------------------------------
-    function createPhraseTexture(phrase, dir = 'rtl') {
-      const canvasHeight = 144;
-      const maxCanvasWidth = 780;
+    function createPhraseTexture(phrase, dir = 'rtl', texScale = 2.6, maxAnisotropy = 1) {
+      const canvasHeight = Math.round(144 * texScale);
+      const maxCanvasWidth = Math.round(780 * texScale);
 
       const canvas = document.createElement('canvas');
       canvas.dir = dir;
       const ctx = canvas.getContext('2d');
 
-      let fontSize = 84;
+      let fontSize = Math.round(84 * texScale);
+      const minFontSize = Math.round(28 * texScale);
       ctx.direction = dir;
       ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
 
       let measuredW = Math.ceil(ctx.measureText(phrase).width);
-      const maxTextW = maxCanvasWidth - 140;
+      const maxTextW = maxCanvasWidth - Math.round(140 * texScale);
       if (measuredW > maxTextW && measuredW > 0) {
-        fontSize = Math.max(28, Math.floor(fontSize * (maxTextW / measuredW)));
+        fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
         ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
         measuredW = Math.ceil(ctx.measureText(phrase).width);
       }
 
       const fontSpec = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
       // Generous proportional horizontal padding keeps all Arabic glyphs inside the soft mask
-      const padX = Math.max(46, Math.ceil(measuredW * 0.17));
-      const canvasWidth = Math.max(180, Math.min(maxCanvasWidth, measuredW + padX * 2));
+      const padX = Math.max(Math.round(46 * texScale), Math.ceil(measuredW * 0.17));
+      const minCanvasW = Math.round(180 * texScale);
+      const canvasWidth = Math.max(minCanvasW, Math.min(maxCanvasWidth, measuredW + padX * 2));
 
       canvas.width = canvasWidth;
       canvas.height = canvasHeight;
@@ -1061,19 +1189,19 @@
 
       const cx = canvasWidth * 0.5;
       const cy = canvasHeight * 0.52;
-      const drawMaxW = canvasWidth - 44;
+      const drawMaxW = canvasWidth - Math.round(44 * texScale);
 
       // Tight luminous halo (kept crisp so individual Arabic words read clearly without blurring)
       ctx.save();
       ctx.shadowColor = 'rgba(255, 255, 255, 0.72)';
-      ctx.shadowBlur = 6;
+      ctx.shadowBlur = 6 * texScale;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
       ctx.fillText(phrase, cx, cy, drawMaxW);
       ctx.restore();
 
       // Bold crisp white glyph core with subtle stroke thickening for readability at distance
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.6 * texScale;
       ctx.strokeText(phrase, cx, cy, drawMaxW);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(phrase, cx, cy, drawMaxW);
@@ -1098,7 +1226,9 @@
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
       texture.generateMipmaps = true;
+      texture.anisotropy = maxAnisotropy;
       texture.needsUpdate = true;
+      releaseCanvasAfterUpload(texture, canvas);
 
       return {
         texture,
@@ -1107,17 +1237,27 @@
     }
 
     // -------------------------------------------------------------------------
-    // Batched 2D Texture Atlas for minority world-language phrases (<= 320x76 per cell)
-    // Fits each translation cleanly with per-row 2D canvas direction and zero clipping.
+    // Batched 2D Texture Atlas for minority world-language phrases
+    // Scaled by atlasScale (1.6x -> 512x122 cells on desktop; 1.4x -> 448x106 on phones)
+    // with linear mipmaps, anisotropy, and clean transparent gutters.
     // -------------------------------------------------------------------------
-    function createForeignAtlas(entries) {
+    function createForeignAtlas(entries, atlasScale = 1.6, maxAnisotropy = 1, maxTextureSize = 4096) {
       if (!entries.length) return null;
 
-      const cellW = 320;
-      const cellH = 76;
-      const gutter = 4;
       const cols = 6;
       const rows = Math.ceil(entries.length / cols);
+      let scale = atlasScale;
+      // Keep the atlas within the GPU's maximum texture dimension
+      const estGutter = Math.max(8, Math.round(12 * scale));
+      const estMaxDim = Math.max(cols * (320 * scale + estGutter), rows * (76 * scale + estGutter));
+      if (estMaxDim > maxTextureSize) {
+        scale = Math.max(0.85, scale * ((maxTextureSize - 64) / estMaxDim));
+      }
+
+      const cellW = Math.round(320 * scale);
+      const cellH = Math.round(76 * scale);
+      const gutter = Math.max(8, Math.round(12 * scale));
+      const halfGutter = Math.floor(gutter * 0.5);
       const strideX = cellW + gutter;
       const strideY = cellH + gutter;
       const atlasW = cols * strideX;
@@ -1135,6 +1275,13 @@
       const cellCtx = cellCanvas.getContext('2d');
 
       const uvRects = [];
+      const baseFontSize = Math.round(34 * scale);
+      const minFontSize = Math.round(14 * scale);
+      const maxTextW = cellW - Math.round(56 * scale);
+      const minPadX = Math.round(24 * scale);
+      const minUsedW = Math.round(104 * scale);
+      const minDrawMaxW = Math.round(40 * scale);
+      const drawPadX = Math.round(24 * scale);
 
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
@@ -1143,21 +1290,20 @@
         cellCtx.clearRect(0, 0, cellW, cellH);
         cellCtx.direction = dir;
 
-        let fontSize = 34;
-        const maxTextW = cellW - 56;
+        let fontSize = baseFontSize;
         cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
         let measuredW = Math.ceil(cellCtx.measureText(entry.text).width);
         if (measuredW > maxTextW && measuredW > 0) {
-          fontSize = Math.max(14, Math.floor(fontSize * (maxTextW / measuredW)));
+          fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
           cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
           measuredW = Math.ceil(cellCtx.measureText(entry.text).width);
         }
 
-        const padX = Math.max(24, Math.ceil(measuredW * 0.16));
-        const usedW = Math.max(104, Math.min(cellW, measuredW + padX * 2));
+        const padX = Math.max(minPadX, Math.ceil(measuredW * 0.16));
+        const usedW = Math.max(minUsedW, Math.min(cellW, measuredW + padX * 2));
         const cx = usedW * 0.5;
         const cy = cellH * 0.52;
-        const drawMaxW = Math.max(40, usedW - 24);
+        const drawMaxW = Math.max(minDrawMaxW, usedW - drawPadX);
 
         cellCtx.textAlign = 'center';
         cellCtx.textBaseline = 'middle';
@@ -1165,13 +1311,13 @@
 
         cellCtx.save();
         cellCtx.shadowColor = 'rgba(255, 255, 255, 0.54)';
-        cellCtx.shadowBlur = 4;
+        cellCtx.shadowBlur = 4 * scale;
         cellCtx.fillStyle = 'rgba(255, 255, 255, 0.42)';
         cellCtx.fillText(entry.text, cx, cy, drawMaxW);
         cellCtx.restore();
 
         cellCtx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-        cellCtx.lineWidth = 1.1;
+        cellCtx.lineWidth = 1.1 * scale;
         cellCtx.strokeText(entry.text, cx, cy, drawMaxW);
         cellCtx.fillStyle = 'rgba(255, 255, 255, 0.90)';
         cellCtx.fillText(entry.text, cx, cy, drawMaxW);
@@ -1192,8 +1338,8 @@
         cellCtx.fill();
         cellCtx.restore();
 
-        const px = (i % cols) * strideX + 2;
-        const py = Math.floor(i / cols) * strideY + 2;
+        const px = (i % cols) * strideX + halfGutter;
+        const py = Math.floor(i / cols) * strideY + halfGutter;
         atlasCtx.drawImage(cellCanvas, 0, 0, usedW, cellH, px, py, usedW, cellH);
 
         uvRects.push({
@@ -1205,11 +1351,16 @@
         });
       }
 
+      cellCanvas.width = 0;
+      cellCanvas.height = 0;
+
       const texture = new THREE.CanvasTexture(atlasCanvas);
-      texture.minFilter = THREE.LinearFilter;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
-      texture.generateMipmaps = false;
+      texture.generateMipmaps = true;
+      texture.anisotropy = maxAnisotropy;
       texture.needsUpdate = true;
+      releaseCanvasAfterUpload(texture, atlasCanvas);
 
       return { texture, uvRects };
     }
@@ -1859,7 +2010,7 @@
       break sceneInit;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.setClearColor(0x000000, 1);
 
@@ -1880,7 +2031,21 @@
     const flowerGroup = new THREE.Group();
     scene.add(flowerGroup);
 
-    const phraseAssets = SAFE_PHRASES.map((phrase) => createPhraseTexture(phrase, 'rtl'));
+    const maxAnisotropy = Math.min(
+      8,
+      renderer.capabilities && typeof renderer.capabilities.getMaxAnisotropy === 'function'
+        ? renderer.capabilities.getMaxAnisotropy()
+        : 1
+    );
+    const maxTextureSize = (renderer.capabilities && renderer.capabilities.maxTextureSize) || 4096;
+    const initialNarrow = isNarrowViewport();
+    // Higher-resolution textures on desktop (2.6x Arabic, 1.6x foreign atlas); 2x / 1.4x on phones
+    const phraseTexScale = initialNarrow ? 2.0 : 2.6;
+    const foreignAtlasScale = initialNarrow ? 1.4 : 1.6;
+
+    const phraseAssets = SAFE_PHRASES.map((phrase) =>
+      createPhraseTexture(phrase, 'rtl', phraseTexScale, maxAnisotropy)
+    );
     const allSprites = generateFlowerSprites(TOTAL_SPRITES);
     const languageList = UI ? UI.languages : [];
     const multilingual = assignMultilingualSprites(allSprites, languageList);
@@ -2054,7 +2219,19 @@
     const dummyColor = new THREE.Color();
 
     buckets.forEach((bucket, phraseIndex) => {
-      if (bucket.length === 0) return;
+      if (bucket.length === 0) {
+        const unused = phraseAssets[phraseIndex];
+        if (unused && unused.texture) {
+          if (unused.texture.image) {
+            unused.texture.image.width = 0;
+            unused.texture.image.height = 0;
+            unused.texture.image = null;
+          }
+          unused.texture.onUpdate = null;
+          unused.texture.dispose();
+        }
+        return;
+      }
 
       const { texture, aspect } = phraseAssets[phraseIndex];
       const widthFactor = 1.18 * Math.pow(aspect / 2.6, 0.42);
@@ -2111,14 +2288,12 @@
 
     // Batched InstancedMesh for all minority world-language translations (single texture atlas)
     if (multilingual.foreignSprites.length > 0) {
-      if (document.fonts && typeof document.fonts.load === 'function') {
-        try {
-          await document.fonts.load('600 34px "Tulip Hangul"', '사랑해');
-        } catch (_err) {
-          // Proceed with system fallbacks if font loading fails
-        }
-      }
-      const foreignAtlas = createForeignAtlas(multilingual.foreignRows);
+      let foreignAtlas = createForeignAtlas(
+        multilingual.foreignRows,
+        foreignAtlasScale,
+        maxAnisotropy,
+        maxTextureSize
+      );
       if (foreignAtlas) {
         const atlasVertexShader = /* glsl */ `
           attribute float aPhase;
@@ -2194,41 +2369,86 @@
 
         const phaseArray = new Float32Array(foreignCount);
         const uvRectArray = new Float32Array(foreignCount * 4);
+        const uvRectAttr = new THREE.InstancedBufferAttribute(uvRectArray, 4);
+
+        const applyForeignAtlas = (atlas) => {
+          const prevTexture = foreignAtlas ? foreignAtlas.texture : null;
+          foreignAtlas = atlas;
+          foreignMat.uniforms.uMap.value = atlas.texture;
+          if (prevTexture && prevTexture !== atlas.texture) {
+            if (prevTexture.image) {
+              prevTexture.image.width = 0;
+              prevTexture.image.height = 0;
+              prevTexture.image = null;
+            }
+            prevTexture.onUpdate = null;
+            prevTexture.dispose();
+          }
+
+          for (let i = 0; i < foreignCount; i++) {
+            const sp = multilingual.foreignSprites[i];
+            const rect = atlas.uvRects[sp.foreignIdx];
+            const widthFactor = 0.88 * Math.pow(rect.aspect / 2.5, 0.36);
+
+            dummyPos.set(sp.x, sp.y, sp.z);
+            dummyQuat.set(sp.qx, sp.qy, sp.qz, sp.qw);
+            const worldW = sp.scale * widthFactor;
+            const worldH = worldW / rect.aspect;
+            dummyScale.set(worldW, worldH, 1);
+            dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
+            foreignMesh.setMatrixAt(i, dummyMatrix);
+
+            uvRectArray[i * 4] = rect.u0;
+            uvRectArray[i * 4 + 1] = rect.v0;
+            uvRectArray[i * 4 + 2] = rect.uW;
+            uvRectArray[i * 4 + 3] = rect.vH;
+          }
+
+          foreignMesh.instanceMatrix.needsUpdate = true;
+          uvRectAttr.needsUpdate = true;
+        };
 
         for (let i = 0; i < foreignCount; i++) {
           const sp = multilingual.foreignSprites[i];
-          const rect = foreignAtlas.uvRects[sp.foreignIdx];
-          const widthFactor = 0.88 * Math.pow(rect.aspect / 2.5, 0.36);
-
-          dummyPos.set(sp.x, sp.y, sp.z);
-          dummyQuat.set(sp.qx, sp.qy, sp.qz, sp.qw);
-          const worldW = sp.scale * widthFactor;
-          const worldH = worldW / rect.aspect;
-          dummyScale.set(worldW, worldH, 1);
-          dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
-          foreignMesh.setMatrixAt(i, dummyMatrix);
-
           // Blend subtly into the flower so Arabic phrases remain the unmistakable headline
           dummyColor.setRGB(sp.r * 0.84, sp.g * 0.84, sp.b * 0.84);
           foreignMesh.setColorAt(i, dummyColor);
-
           phaseArray[i] = sp.phase;
-
-          uvRectArray[i * 4] = rect.u0;
-          uvRectArray[i * 4 + 1] = rect.v0;
-          uvRectArray[i * 4 + 2] = rect.uW;
-          uvRectArray[i * 4 + 3] = rect.vH;
         }
-
-        foreignMesh.instanceMatrix.needsUpdate = true;
         if (foreignMesh.instanceColor) foreignMesh.instanceColor.needsUpdate = true;
+
+        applyForeignAtlas(foreignAtlas);
 
         const foreignGeom = sharedPlane.clone();
         foreignGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phaseArray, 1));
-        foreignGeom.setAttribute('aUvRect', new THREE.InstancedBufferAttribute(uvRectArray, 4));
+        foreignGeom.setAttribute('aUvRect', uvRectAttr);
         foreignMesh.geometry = foreignGeom;
 
         flowerGroup.add(foreignMesh);
+
+        // Refresh the Hangul atlas asynchronously if the embedded font finishes loading later;
+        // never block scene construction or the animation loop on font promises.
+        if (document.fonts && typeof document.fonts.load === 'function') {
+          const hangulFontPx = Math.round(34 * foreignAtlasScale);
+          document.fonts.load(`600 ${hangulFontPx}px "Tulip Hangul"`, '사랑해')
+            .then((loadedFaces) => {
+              if (!loadedFaces || !loadedFaces.length) return;
+              const refreshedAtlas = createForeignAtlas(
+                multilingual.foreignRows,
+                foreignAtlasScale,
+                maxAnisotropy,
+                maxTextureSize
+              );
+              if (!refreshedAtlas) return;
+              applyForeignAtlas(refreshedAtlas);
+              if (STILL_MODE) {
+                renderFrame(0);
+              }
+            })
+            .catch(() => {
+              // Keep initial atlas if font loading fails
+            });
+        }
       }
     }
 
@@ -2251,22 +2471,58 @@
     flowerBox.getCenter(flowerCenter);
 
     // -------------------------------------------------------------------------
-    // Responsive Camera Framing & Slow 25-second Reel Orbit
-    // Lowers camera to 12.5-13.5° above flower midpoint so overlaps show clearly,
-    // frames bloom at ~75-85% width on phones with clean margins from all panels.
+    // Responsive Camera Framing, Hand-Rolled Orbit/Zoom Controls & Auto-Orbit
+    // Lowers default camera to 12.5-13.5° above flower midpoint so overlaps show
+    // clearly, supports mouse/touch drag rotation, wheel & two-finger pinch zoom,
+    // smooth ~8%/frame damping, and auto-orbit that resumes 3s after user input.
     // -------------------------------------------------------------------------
     const ORBIT_PERIOD = 25.0; // seconds for a full slow 360-degree orbit
-    const lookTarget = new THREE.Vector3(0, flowerCenter.y, 0);
+    const AUTO_ORBIT_SPEED = (Math.PI * 2) / ORBIT_PERIOD;
+    const MIN_ELEVATION = 0.08;
+    const MAX_ELEVATION = 0.85;
+    const DAMPING_PER_FRAME = 0.08;
+    const IDLE_RESUME_DELAY_MS = 3000;
+    const IDLE_RAMP_MS = 1200;
 
-    let orbitHorizRadius = 6.0;
-    let baseCameraY = 1.1;
+    const lookTarget = new THREE.Vector3(0, flowerCenter.y, 0);
+    const flowerRadius = flowerSphere.radius;
+
+    // Cached viewport metrics (updated only on init & resize; never read inside animate)
+    let viewportWidth = window.innerWidth;
+    let viewportHeight = window.innerHeight;
+    let viewportMinDim = Math.min(viewportWidth, viewportHeight);
+    let isCompactViewport = initialNarrow;
+
+    let defaultOrbitDist = 6.5;
+    let defaultElevation = THREE.MathUtils.degToRad(initialNarrow ? 12.5 : 13.5);
+    let minDistance = flowerRadius * 1.35;
+    let maxDistance = 9.0;
+
+    let targetAzimuth = INITIAL_ANGLE;
+    let currentAzimuth = INITIAL_ANGLE;
+    let targetElevation = defaultElevation;
+    let currentElevation = defaultElevation;
+    let targetDistance = defaultOrbitDist;
+    let currentDistance = defaultOrbitDist;
+    let orbitPhase = 0;
+    let cameraInitialized = false;
+
+    function clampElevation(val) {
+      return Math.max(MIN_ELEVATION, Math.min(MAX_ELEVATION, val));
+    }
+
+    function clampDistance(val) {
+      return Math.max(minDistance, Math.min(maxDistance, val));
+    }
 
     function updateResponsiveCameraMetrics() {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      const aspect = w / Math.max(1, h);
+      viewportWidth = window.innerWidth;
+      viewportHeight = window.innerHeight;
+      viewportMinDim = Math.min(viewportWidth, viewportHeight);
+      const aspect = viewportWidth / Math.max(1, viewportHeight);
 
-      const compact = isNarrowViewport();
+      const compact = viewportWidth < 768;
+      isCompactViewport = compact;
       if (compact !== lastRenderedCompact) {
         renderJsonPanel(compact);
       }
@@ -2281,7 +2537,6 @@
       const tanHalfV = Math.tan(vFovRad * 0.5);
       const tanHalfH = tanHalfV * aspect;
 
-      const R = flowerSphere.radius;
       const halfH = flowerSize.y * 0.5;
       const halfW = Math.max(flowerSize.x, flowerSize.z) * 0.5;
       const elevDeg = compact ? 12.5 : 13.5;
@@ -2295,61 +2550,248 @@
         ? (statsRect ? statsRect.bottom : 82) + 10
         : 32;
       const clearBottom = compact
-        ? (bottomStackRect ? bottomStackRect.top : h - 240) - 14
-        : (captionRect ? captionRect.top : h - 130) - 22;
-      const clearH = Math.max(h * 0.42, clearBottom - clearTop);
+        ? (bottomStackRect ? bottomStackRect.top : viewportHeight - 240) - 14
+        : (captionRect ? captionRect.top : viewportHeight - 130) - 22;
+      const clearH = Math.max(viewportHeight * 0.42, clearBottom - clearTop);
       const stageCenterY = (clearTop + clearBottom) * 0.5;
 
       // On phone, fill ~78% viewport width (within 75-85% target) while never overflowing clearH
-      const maxFillV = (clearH * (compact ? 0.94 : 0.88)) / Math.max(1, h);
+      const maxFillV = (clearH * (compact ? 0.94 : 0.88)) / Math.max(1, viewportHeight);
       const distV = projHalfH / (tanHalfV * maxFillV);
       const distH = halfW / (tanHalfH * (compact ? 0.80 : 0.56));
 
-      const orbitDist = Math.max(distV, distH);
-      orbitHorizRadius = orbitDist * Math.cos(elevRad);
-      baseCameraY = lookTarget.y + orbitDist * Math.sin(elevRad);
+      const prevDefaultDist = defaultOrbitDist;
+      defaultOrbitDist = Math.max(distV, distH);
+      defaultElevation = elevRad;
+      minDistance = flowerRadius * 1.35;
+      maxDistance = Math.max(defaultOrbitDist * 1.32, minDistance + 2.0);
 
-      const shiftY = h * 0.5 - stageCenterY; // positive shiftY shifts flower UP into clear stage
-      camera.setViewOffset(w, h, 0, shiftY, w, h);
+      if (!cameraInitialized) {
+        targetElevation = defaultElevation;
+        currentElevation = defaultElevation;
+        targetDistance = defaultOrbitDist;
+        currentDistance = defaultOrbitDist;
+        cameraInitialized = true;
+      } else {
+        const ratio = prevDefaultDist > 0 ? targetDistance / prevDefaultDist : 1;
+        targetDistance = clampDistance(defaultOrbitDist * ratio);
+        currentDistance = clampDistance(currentDistance);
+      }
+
+      const shiftY = viewportHeight * 0.5 - stageCenterY; // positive shiftY shifts flower UP into clear stage
+      camera.setViewOffset(viewportWidth, viewportHeight, 0, shiftY, viewportWidth, viewportHeight);
       camera.updateProjectionMatrix();
 
       // Sync depth-fade range tightly to the bounding sphere radius
-      sharedUniforms.uNearDepth.value = Math.max(1.0, orbitDist - R * 0.90);
-      sharedUniforms.uFarDepth.value = orbitDist + R * 0.95;
+      sharedUniforms.uNearDepth.value = Math.max(0.25, currentDistance - flowerRadius * 0.90);
+      sharedUniforms.uFarDepth.value = currentDistance + flowerRadius * 0.95;
     }
 
-    function updateCameraPose(elapsedSec) {
-      const azimuth = INITIAL_ANGLE + (elapsedSec / ORBIT_PERIOD) * Math.PI * 2;
-      const bob = Math.sin((elapsedSec / ORBIT_PERIOD) * Math.PI * 4) * 0.08;
+    // -------------------------------------------------------------------------
+    // Pointer (Mouse + Touch) & Wheel Interaction bound directly to #scene-canvas
+    // HUD cards sit above with pointer-events:auto so scrolling the editor never
+    // rotates the flower.
+    // -------------------------------------------------------------------------
+    const activePointers = new Map();
+    let prevPinchDist = 0;
+    let lastInputTime = -Infinity;
 
-      camera.position.set(
-        Math.sin(azimuth) * orbitHorizRadius,
-        baseCameraY + bob,
-        Math.cos(azimuth) * orbitHorizRadius
-      );
+    function getTwoPointerDistance() {
+      let x0 = 0;
+      let y0 = 0;
+      let count = 0;
+      for (const pt of activePointers.values()) {
+        if (count === 0) {
+          x0 = pt.x;
+          y0 = pt.y;
+          count = 1;
+        } else {
+          return Math.hypot(pt.x - x0, pt.y - y0);
+        }
+      }
+      return 0;
+    }
+
+    function clearActivePointers() {
+      if (activePointers.size > 0) {
+        activePointers.clear();
+        prevPinchDist = 0;
+        canvas.classList.remove('is-dragging');
+      }
+    }
+
+    function onCanvasPointerDown(event) {
+      if (STILL_MODE) return;
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+
+      activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      lastInputTime = performance.now();
+      canvas.classList.add('is-dragging');
+
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch (_captureErr) {
+        // Ignore capture errors on synthetic or unsupported pointer events
+      }
+
+      if (activePointers.size === 2) {
+        prevPinchDist = getTwoPointerDistance();
+      } else {
+        prevPinchDist = 0;
+      }
+    }
+
+    function onCanvasPointerMove(event) {
+      const prev = activePointers.get(event.pointerId);
+      if (!prev) return;
+
+      const nx = event.clientX;
+      const ny = event.clientY;
+      const dx = nx - prev.x;
+      const dy = ny - prev.y;
+      prev.x = nx;
+      prev.y = ny;
+      lastInputTime = performance.now();
+
+      if (activePointers.size === 1) {
+        const azScale = (Math.PI * 1.55) / Math.max(360, viewportMinDim);
+        const elScale = (Math.PI * 0.95) / Math.max(360, viewportHeight);
+        // Drag right turns the flower right (camera orbits left); drag down tilts view higher
+        targetAzimuth -= dx * azScale;
+        targetElevation = clampElevation(targetElevation + dy * elScale);
+      } else if (activePointers.size === 2) {
+        const curDist = getTwoPointerDistance();
+        if (prevPinchDist > 8 && curDist > 8) {
+          const ratio = prevPinchDist / curDist;
+          targetDistance = clampDistance(targetDistance * ratio);
+        }
+        prevPinchDist = curDist;
+      }
+    }
+
+    function onCanvasPointerUp(event) {
+      if (!activePointers.has(event.pointerId)) return;
+      activePointers.delete(event.pointerId);
+      lastInputTime = performance.now();
+
+      if (activePointers.size === 2) {
+        prevPinchDist = getTwoPointerDistance();
+      } else {
+        prevPinchDist = 0;
+      }
+      if (activePointers.size === 0) {
+        canvas.classList.remove('is-dragging');
+      }
+    }
+
+    function onCanvasWheel(event) {
+      if (STILL_MODE) return;
+      event.preventDefault();
+
+      let delta = event.deltaY;
+      if (event.deltaMode === 1) {
+        delta *= 16;
+      } else if (event.deltaMode === 2) {
+        delta *= 120;
+      }
+      delta = Math.max(-240, Math.min(240, delta));
+
+      const zoomRate = event.ctrlKey ? 0.005 : 0.0014;
+      targetDistance = clampDistance(targetDistance * Math.exp(delta * zoomRate));
+      lastInputTime = performance.now();
+    }
+
+    canvas.addEventListener('pointerdown', onCanvasPointerDown);
+    canvas.addEventListener('pointermove', onCanvasPointerMove);
+    canvas.addEventListener('pointerup', onCanvasPointerUp);
+    canvas.addEventListener('pointercancel', onCanvasPointerUp);
+    canvas.addEventListener('lostpointercapture', onCanvasPointerUp);
+    canvas.addEventListener('wheel', onCanvasWheel, { passive: false });
+    canvas.addEventListener('gesturestart', (event) => event.preventDefault());
+
+    const reducedMotionQuery = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+    let motionScale = prefersReducedMotion ? 0.4 : 1;
+
+    function updateCameraPose(dt, now) {
+      if (!STILL_MODE && dt > 0) {
+        const isInteracting = activePointers.size > 0;
+        const idleMs = now - lastInputTime;
+        let autoBlend = 0;
+        if (!isInteracting && idleMs >= IDLE_RESUME_DELAY_MS) {
+          const rampT = Math.min(1, (idleMs - IDLE_RESUME_DELAY_MS) / IDLE_RAMP_MS);
+          autoBlend = rampT * rampT * (3 - 2 * rampT);
+        }
+
+        if (autoBlend > 0) {
+          const orbitStep = AUTO_ORBIT_SPEED * dt * motionScale * autoBlend;
+          targetAzimuth += orbitStep;
+          orbitPhase += orbitStep;
+        }
+
+        const damp = 1 - Math.pow(1 - DAMPING_PER_FRAME, dt * 60);
+        currentAzimuth += (targetAzimuth - currentAzimuth) * damp;
+        currentElevation += (targetElevation - currentElevation) * damp;
+        currentDistance += (targetDistance - currentDistance) * damp;
+      }
+
+      const zoomRange = Math.max(0.5, defaultOrbitDist - minDistance);
+      const zoomBobScale = Math.max(0, Math.min(1, (currentDistance - minDistance) / zoomRange));
+      const bobAmp = (prefersReducedMotion ? 0.07 : 0.16) * zoomBobScale;
+      const bob = Math.sin(orbitPhase * 2) * bobAmp;
+      const dollyAmp = (prefersReducedMotion ? 0.02 : 0.04) * zoomBobScale;
+      const dollyFactor = 1 + Math.sin(orbitPhase * 2) * dollyAmp;
+      const rollDeg = Math.sin(orbitPhase) * (prefersReducedMotion ? 0.65 : 1.5) * zoomBobScale;
+      const rollRad = THREE.MathUtils.degToRad(rollDeg);
+
+      const dist = currentDistance * dollyFactor;
+      const cosElev = Math.cos(currentElevation);
+      const sinElev = Math.sin(currentElevation);
+      const horizR = dist * cosElev;
+      const camY = lookTarget.y + dist * sinElev + bob;
+
+      const sinAz = Math.sin(currentAzimuth);
+      const cosAz = Math.cos(currentAzimuth);
+      const sinRoll = Math.sin(rollRad);
+      const cosRoll = Math.cos(rollRad);
+
+      camera.up.set(cosAz * sinRoll, cosRoll, -sinAz * sinRoll);
+      camera.position.set(sinAz * horizR, camY, cosAz * horizR);
       camera.lookAt(lookTarget);
+
+      sharedUniforms.uNearDepth.value = Math.max(0.25, currentDistance - flowerRadius * 0.90);
+      sharedUniforms.uFarDepth.value = currentDistance + flowerRadius * 0.95;
     }
 
     updateResponsiveCameraMetrics();
 
     // -------------------------------------------------------------------------
-    // Render Loop (honors still=1 and prefers-reduced-motion; normal motion default)
+    // Render Loop (only ?still=1 stops motion; prefers-reduced-motion slows to
+    // 40% orbit speed and drops shimmer/breathing without freezing)
     // -------------------------------------------------------------------------
-    const reducedMotionQuery = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)')
-      : null;
-    let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
     let rafId = 0;
-    let startTime = 0;
+    let lastFrameTime = null;
+    let elapsedTime = 0;
 
     function isStaticMode() {
-      return STILL_MODE || prefersReducedMotion;
+      return STILL_MODE;
     }
 
-    function renderFrame(elapsedSec) {
-      sharedUniforms.uTime.value = elapsedSec;
-      updateCameraPose(elapsedSec);
+    function updateMotionScale() {
+      motionScale = prefersReducedMotion ? 0.4 : 1;
+    }
+
+    let firstFrameRendered = false;
+    function renderFrame(elapsedSec, dt = 0, now = performance.now()) {
+      sharedUniforms.uTime.value = prefersReducedMotion ? 0 : elapsedSec;
+      updateCameraPose(dt, now);
       renderer.render(scene, camera);
+      if (!firstFrameRendered) {
+        firstFrameRendered = true;
+        if (UI && UI.hideLoading) UI.hideLoading();
+      }
     }
 
     function animate(now) {
@@ -2357,37 +2799,60 @@
         rafId = 0;
         return;
       }
-      const elapsed = (now - startTime) * 0.001;
-      if (UI) {
-        UI.highlightEditorPhrase(elapsed, !isNarrowViewport());
+      if (lastFrameTime === null) {
+        lastFrameTime = now;
       }
-      renderFrame(elapsed);
+      const dt = Math.min(0.1, Math.max(0, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
+      elapsedTime += dt * motionScale;
+
+      if (UI) {
+        UI.highlightEditorPhrase(elapsedTime, !isCompactViewport);
+      }
+      renderFrame(elapsedTime, dt, now);
       rafId = requestAnimationFrame(animate);
     }
 
     function syncMotionState() {
+      updateMotionScale();
       if (isStaticMode()) {
         if (rafId) {
           cancelAnimationFrame(rafId);
           rafId = 0;
         }
-        renderFrame(0);
+        renderFrame(0, 0, performance.now());
       } else if (!rafId) {
-        startTime = performance.now();
+        lastFrameTime = null;
+        renderFrame(elapsedTime, 0, performance.now());
         rafId = requestAnimationFrame(animate);
       }
     }
 
     function onResize() {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.setSize(window.innerWidth, window.innerHeight, false);
       updateResponsiveCameraMetrics();
       if (isStaticMode()) {
-        renderFrame(0);
+        renderFrame(0, 0, performance.now());
+      }
+    }
+
+    function onVisibilityOrShow() {
+      if (document.hidden) {
+        clearActivePointers();
+        return;
+      }
+      if (isStaticMode()) return;
+      lastFrameTime = null;
+      if (!rafId) {
+        rafId = requestAnimationFrame(animate);
       }
     }
 
     window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('blur', clearActivePointers, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityOrShow, { passive: true });
+    window.addEventListener('pageshow', onVisibilityOrShow, { passive: true });
     if (reducedMotionQuery) {
       const onMotionChange = (event) => {
         prefersReducedMotion = Boolean(event.matches);
