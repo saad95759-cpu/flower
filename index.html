@@ -1144,38 +1144,104 @@
       };
     }
 
+    function disposeTextureSafely(texture) {
+      if (!texture) return;
+      texture.onUpdate = null;
+      if (texture.image && typeof texture.image.width === 'number') {
+        texture.image.width = 0;
+        texture.image.height = 0;
+      }
+      texture.image = null;
+      texture.dispose();
+    }
+
     // -------------------------------------------------------------------------
     // Pre-render each Arabic phrase into its own high-clarity 2D CanvasTexture
     // Includes a soft elliptical alpha falloff so sprite corners never appear.
     // Scaled by texScale (2.6x on desktop -> 218px font / 374px height;
-    // 2x on narrow screens -> 168px font / 288px height).
+    // 2x on narrow screens -> 168px font / 288px height; ~7.11x -> 1024px tall
+    // for on-demand hi-res LOD with lockedAspect matching the base quad).
     // -------------------------------------------------------------------------
-    function createPhraseTexture(phrase, dir = 'rtl', texScale = 2.6, maxAnisotropy = 1) {
-      const canvasHeight = Math.round(144 * texScale);
-      const maxCanvasWidth = Math.round(780 * texScale);
+    function createPhraseTexture(
+      phrase,
+      dir = 'rtl',
+      texScale = 2.6,
+      anisotropy = 1,
+      maxTextureSize = 4096,
+      lockedAspect = null
+    ) {
+      let effectiveScale = texScale;
+      let canvasHeight = Math.round(144 * effectiveScale);
+      let maxCanvasWidth = Math.round(780 * effectiveScale);
 
       const canvas = document.createElement('canvas');
       canvas.dir = dir;
       const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
 
-      let fontSize = Math.round(84 * texScale);
-      const minFontSize = Math.round(28 * texScale);
-      ctx.direction = dir;
-      ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
+      let canvasWidth;
+      let fontSize;
+      let drawMaxW;
 
-      let measuredW = Math.ceil(ctx.measureText(phrase).width);
-      const maxTextW = maxCanvasWidth - Math.round(140 * texScale);
-      if (measuredW > maxTextW && measuredW > 0) {
-        fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
+      if (lockedAspect && Number.isFinite(lockedAspect) && lockedAspect > 0) {
+        let targetH = Math.min(canvasHeight, maxTextureSize);
+        let targetW = Math.round(targetH * lockedAspect);
+        if (targetW > maxTextureSize) {
+          targetW = maxTextureSize;
+          targetH = Math.max(64, Math.round(targetW / lockedAspect));
+        }
+        canvasHeight = targetH;
+        canvasWidth = Math.max(64, targetW);
+        effectiveScale = canvasHeight / 144;
+        maxCanvasWidth = Math.round(780 * effectiveScale);
+
+        fontSize = Math.round(94 * effectiveScale);
+        const minFontSize = Math.round(30 * effectiveScale);
+        ctx.direction = dir;
         ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
-        measuredW = Math.ceil(ctx.measureText(phrase).width);
+
+        let measuredW = Math.ceil(ctx.measureText(phrase).width);
+        const maxTextW = Math.max(
+          minFontSize,
+          Math.min(
+            maxCanvasWidth - Math.round(52 * effectiveScale),
+            canvasWidth - Math.round(36 * effectiveScale)
+          )
+        );
+        if (measuredW > maxTextW && measuredW > 0) {
+          fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
+          ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
+        }
+        drawMaxW = Math.max(32, canvasWidth - Math.round(18 * effectiveScale));
+      } else {
+        fontSize = Math.round(94 * effectiveScale);
+        const minFontSize = Math.round(30 * effectiveScale);
+        ctx.direction = dir;
+        ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
+
+        let measuredW = Math.ceil(ctx.measureText(phrase).width);
+        const maxTextW = maxCanvasWidth - Math.round(52 * effectiveScale);
+        if (measuredW > maxTextW && measuredW > 0) {
+          fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
+          ctx.font = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
+          measuredW = Math.ceil(ctx.measureText(phrase).width);
+        }
+
+        // Compact horizontal padding keeps Arabic glyphs crisp inside the soft mask without wide column gutters
+        const padX = Math.max(Math.round(18 * effectiveScale), Math.ceil(measuredW * 0.06));
+        const minCanvasW = Math.round(128 * effectiveScale);
+        canvasWidth = Math.max(minCanvasW, Math.min(maxCanvasWidth, measuredW + padX * 2));
+        if (canvasWidth > maxTextureSize) {
+          const shrink = maxTextureSize / canvasWidth;
+          canvasWidth = maxTextureSize;
+          canvasHeight = Math.max(64, Math.round(canvasHeight * shrink));
+          effectiveScale *= shrink;
+          fontSize = Math.max(16, Math.round(fontSize * shrink));
+        }
+        drawMaxW = Math.max(32, canvasWidth - Math.round(18 * effectiveScale));
       }
 
       const fontSpec = `700 ${fontSize}px ${ARABIC_FONT_STACK}`;
-      // Generous proportional horizontal padding keeps all Arabic glyphs inside the soft mask
-      const padX = Math.max(Math.round(46 * texScale), Math.ceil(measuredW * 0.17));
-      const minCanvasW = Math.round(180 * texScale);
-      const canvasWidth = Math.max(minCanvasW, Math.min(maxCanvasWidth, measuredW + padX * 2));
 
       canvas.width = canvasWidth;
       canvas.height = canvasHeight;
@@ -1189,19 +1255,18 @@
 
       const cx = canvasWidth * 0.5;
       const cy = canvasHeight * 0.52;
-      const drawMaxW = canvasWidth - Math.round(44 * texScale);
 
       // Tight luminous halo (kept crisp so individual Arabic words read clearly without blurring)
       ctx.save();
-      ctx.shadowColor = 'rgba(255, 255, 255, 0.72)';
-      ctx.shadowBlur = 6 * texScale;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+      ctx.shadowColor = 'rgba(255, 255, 255, 0.78)';
+      ctx.shadowBlur = 5.5 * effectiveScale;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
       ctx.fillText(phrase, cx, cy, drawMaxW);
       ctx.restore();
 
       // Bold crisp white glyph core with subtle stroke thickening for readability at distance
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 1.6 * texScale;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 2.0 * effectiveScale;
       ctx.strokeText(phrase, cx, cy, drawMaxW);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(phrase, cx, cy, drawMaxW);
@@ -1211,10 +1276,10 @@
       ctx.globalCompositeOperation = 'destination-in';
       ctx.translate(cx, cy);
       ctx.scale(canvasWidth * 0.5, canvasHeight * 0.5);
-      const radialMask = ctx.createRadialGradient(0, 0, 0.74, 0, 0, 1.0);
+      const radialMask = ctx.createRadialGradient(0, 0, 0.86, 0, 0, 1.0);
       radialMask.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-      radialMask.addColorStop(0.86, 'rgba(255, 255, 255, 0.90)');
-      radialMask.addColorStop(0.95, 'rgba(255, 255, 255, 0.28)');
+      radialMask.addColorStop(0.93, 'rgba(255, 255, 255, 0.96)');
+      radialMask.addColorStop(0.985, 'rgba(255, 255, 255, 0.42)');
       radialMask.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
       ctx.fillStyle = radialMask;
       ctx.beginPath();
@@ -1226,7 +1291,7 @@
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
       texture.generateMipmaps = true;
-      texture.anisotropy = maxAnisotropy;
+      texture.anisotropy = anisotropy;
       texture.needsUpdate = true;
       releaseCanvasAfterUpload(texture, canvas);
 
@@ -1237,11 +1302,92 @@
     }
 
     // -------------------------------------------------------------------------
+    // Shared per-row 2D canvas renderer for world-language atlas cells.
+    // Always sets per-row canvas direction so Arabic, Hebrew, Urdu, Devanagari,
+    // Bengali, Tamil, Thai and CJK stay properly shaped by the 2D text engine.
+    // -------------------------------------------------------------------------
+    function drawForeignCell(cellCtx, cellCanvas, entry, cellW, cellH, scale, lockedAspect = null) {
+      const dir = entry.dir === 'rtl' ? 'rtl' : 'ltr';
+      cellCanvas.dir = dir;
+      cellCtx.clearRect(0, 0, cellW, cellH);
+      cellCtx.direction = dir;
+
+      const baseFontSize = Math.round(40 * scale);
+      const minFontSize = Math.round(16 * scale);
+      const maxTextWBase = cellW - Math.round(36 * scale);
+      const minPadX = Math.round(16 * scale);
+      const minUsedW = Math.round(84 * scale);
+      const minDrawMaxW = Math.round(40 * scale);
+      const drawPadX = Math.round(16 * scale);
+
+      let usedW;
+      let fontSize = baseFontSize;
+      cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
+      let measuredW = Math.ceil(cellCtx.measureText(entry.text).width);
+
+      if (lockedAspect && Number.isFinite(lockedAspect) && lockedAspect > 0) {
+        usedW = Math.max(32, Math.min(cellW, Math.round(cellH * lockedAspect)));
+        const maxTextW = Math.max(minDrawMaxW, Math.min(maxTextWBase, usedW - Math.round(30 * scale)));
+        if (measuredW > maxTextW && measuredW > 0) {
+          fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
+          cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
+        }
+      } else {
+        if (measuredW > maxTextWBase && measuredW > 0) {
+          fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextWBase / measuredW)));
+          cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
+          measuredW = Math.ceil(cellCtx.measureText(entry.text).width);
+        }
+        const padX = Math.max(minPadX, Math.ceil(measuredW * 0.10));
+        usedW = Math.max(minUsedW, Math.min(cellW, measuredW + padX * 2));
+      }
+
+      const cx = usedW * 0.5;
+      const cy = cellH * 0.52;
+      const drawMaxW = Math.max(minDrawMaxW, usedW - drawPadX);
+
+      cellCtx.textAlign = 'center';
+      cellCtx.textBaseline = 'middle';
+      cellCtx.lineJoin = 'round';
+
+      cellCtx.save();
+      cellCtx.shadowColor = 'rgba(255, 255, 255, 0.58)';
+      cellCtx.shadowBlur = 3.5 * scale;
+      cellCtx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+      cellCtx.fillText(entry.text, cx, cy, drawMaxW);
+      cellCtx.restore();
+
+      cellCtx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+      cellCtx.lineWidth = 1.3 * scale;
+      cellCtx.strokeText(entry.text, cx, cy, drawMaxW);
+      cellCtx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      cellCtx.fillText(entry.text, cx, cy, drawMaxW);
+
+      // Soft elliptical alpha mask inside [0..usedW, 0..cellH]
+      cellCtx.save();
+      cellCtx.globalCompositeOperation = 'destination-in';
+      cellCtx.translate(cx, cy);
+      cellCtx.scale(usedW * 0.5, cellH * 0.5);
+      const radialMask = cellCtx.createRadialGradient(0, 0, 0.80, 0, 0, 1.0);
+      radialMask.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+      radialMask.addColorStop(0.89, 'rgba(255, 255, 255, 0.92)');
+      radialMask.addColorStop(0.96, 'rgba(255, 255, 255, 0.30)');
+      radialMask.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      cellCtx.fillStyle = radialMask;
+      cellCtx.beginPath();
+      cellCtx.arc(0, 0, 1.0, 0, Math.PI * 2);
+      cellCtx.fill();
+      cellCtx.restore();
+
+      return usedW;
+    }
+
+    // -------------------------------------------------------------------------
     // Batched 2D Texture Atlas for minority world-language phrases
     // Scaled by atlasScale (1.6x -> 512x122 cells on desktop; 1.4x -> 448x106 on phones)
     // with linear mipmaps, anisotropy, and clean transparent gutters.
     // -------------------------------------------------------------------------
-    function createForeignAtlas(entries, atlasScale = 1.6, maxAnisotropy = 1, maxTextureSize = 4096) {
+    function createForeignAtlas(entries, atlasScale = 1.6, anisotropy = 1, maxTextureSize = 4096) {
       if (!entries.length) return null;
 
       const cols = 6;
@@ -1267,77 +1413,23 @@
       atlasCanvas.width = atlasW;
       atlasCanvas.height = atlasH;
       const atlasCtx = atlasCanvas.getContext('2d');
+      if (!atlasCtx) return null;
       atlasCtx.clearRect(0, 0, atlasW, atlasH);
 
       const cellCanvas = document.createElement('canvas');
       cellCanvas.width = cellW;
       cellCanvas.height = cellH;
       const cellCtx = cellCanvas.getContext('2d');
+      if (!cellCtx) {
+        atlasCanvas.width = 0;
+        atlasCanvas.height = 0;
+        return null;
+      }
 
       const uvRects = [];
-      const baseFontSize = Math.round(34 * scale);
-      const minFontSize = Math.round(14 * scale);
-      const maxTextW = cellW - Math.round(56 * scale);
-      const minPadX = Math.round(24 * scale);
-      const minUsedW = Math.round(104 * scale);
-      const minDrawMaxW = Math.round(40 * scale);
-      const drawPadX = Math.round(24 * scale);
 
       for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        const dir = entry.dir === 'rtl' ? 'rtl' : 'ltr';
-        cellCanvas.dir = dir;
-        cellCtx.clearRect(0, 0, cellW, cellH);
-        cellCtx.direction = dir;
-
-        let fontSize = baseFontSize;
-        cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
-        let measuredW = Math.ceil(cellCtx.measureText(entry.text).width);
-        if (measuredW > maxTextW && measuredW > 0) {
-          fontSize = Math.max(minFontSize, Math.floor(fontSize * (maxTextW / measuredW)));
-          cellCtx.font = `600 ${fontSize}px ${MULTI_FONT_STACK}`;
-          measuredW = Math.ceil(cellCtx.measureText(entry.text).width);
-        }
-
-        const padX = Math.max(minPadX, Math.ceil(measuredW * 0.16));
-        const usedW = Math.max(minUsedW, Math.min(cellW, measuredW + padX * 2));
-        const cx = usedW * 0.5;
-        const cy = cellH * 0.52;
-        const drawMaxW = Math.max(minDrawMaxW, usedW - drawPadX);
-
-        cellCtx.textAlign = 'center';
-        cellCtx.textBaseline = 'middle';
-        cellCtx.lineJoin = 'round';
-
-        cellCtx.save();
-        cellCtx.shadowColor = 'rgba(255, 255, 255, 0.54)';
-        cellCtx.shadowBlur = 4 * scale;
-        cellCtx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-        cellCtx.fillText(entry.text, cx, cy, drawMaxW);
-        cellCtx.restore();
-
-        cellCtx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-        cellCtx.lineWidth = 1.1 * scale;
-        cellCtx.strokeText(entry.text, cx, cy, drawMaxW);
-        cellCtx.fillStyle = 'rgba(255, 255, 255, 0.90)';
-        cellCtx.fillText(entry.text, cx, cy, drawMaxW);
-
-        // Soft elliptical alpha mask inside [0..usedW, 0..cellH]
-        cellCtx.save();
-        cellCtx.globalCompositeOperation = 'destination-in';
-        cellCtx.translate(cx, cy);
-        cellCtx.scale(usedW * 0.5, cellH * 0.5);
-        const radialMask = cellCtx.createRadialGradient(0, 0, 0.72, 0, 0, 1.0);
-        radialMask.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-        radialMask.addColorStop(0.85, 'rgba(255, 255, 255, 0.88)');
-        radialMask.addColorStop(0.95, 'rgba(255, 255, 255, 0.25)');
-        radialMask.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-        cellCtx.fillStyle = radialMask;
-        cellCtx.beginPath();
-        cellCtx.arc(0, 0, 1.0, 0, Math.PI * 2);
-        cellCtx.fill();
-        cellCtx.restore();
-
+        const usedW = drawForeignCell(cellCtx, cellCanvas, entries[i], cellW, cellH, scale, null);
         const px = (i % cols) * strideX + halfGutter;
         const py = Math.floor(i / cols) * strideY + halfGutter;
         atlasCtx.drawImage(cellCanvas, 0, 0, usedW, cellH, px, py, usedW, cellH);
@@ -1358,11 +1450,96 @@
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       texture.magFilter = THREE.LinearFilter;
       texture.generateMipmaps = true;
-      texture.anisotropy = maxAnisotropy;
+      texture.anisotropy = anisotropy;
       texture.needsUpdate = true;
       releaseCanvasAfterUpload(texture, atlasCanvas);
 
       return { texture, uvRects };
+    }
+
+    // -------------------------------------------------------------------------
+    // High-resolution mini-atlas rebuilding ONLY the nearest on-screen foreign
+    // language cells when zoomed deep, keeping per-row 2D canvas shaping.
+    // -------------------------------------------------------------------------
+    function createForeignHiresAtlas(cellSpecs, targetScale = 6.0, anisotropy = 8, maxTextureSize = 4096) {
+      if (!cellSpecs.length) return null;
+
+      const cols = cellSpecs.length <= 2 ? 1 : 2;
+      const rows = Math.ceil(cellSpecs.length / cols);
+      let scale = targetScale;
+      const estGutter = Math.max(16, Math.round(12 * scale));
+      const estMaxDim = Math.max(cols * (320 * scale + estGutter), rows * (76 * scale + estGutter));
+      if (estMaxDim > maxTextureSize) {
+        scale = Math.max(2.0, scale * ((maxTextureSize - 64) / estMaxDim));
+      }
+
+      const cellW = Math.round(320 * scale);
+      const cellH = Math.round(76 * scale);
+      const gutter = Math.max(16, Math.round(12 * scale));
+      const halfGutter = Math.floor(gutter * 0.5);
+      const strideX = cellW + gutter;
+      const strideY = cellH + gutter;
+      const atlasW = cols * strideX;
+      const atlasH = rows * strideY;
+
+      const atlasCanvas = document.createElement('canvas');
+      atlasCanvas.width = atlasW;
+      atlasCanvas.height = atlasH;
+      const atlasCtx = atlasCanvas.getContext('2d');
+      if (!atlasCtx) return null;
+      atlasCtx.clearRect(0, 0, atlasW, atlasH);
+
+      const cellCanvas = document.createElement('canvas');
+      cellCanvas.width = cellW;
+      cellCanvas.height = cellH;
+      const cellCtx = cellCanvas.getContext('2d');
+      if (!cellCtx) {
+        atlasCanvas.width = 0;
+        atlasCanvas.height = 0;
+        return null;
+      }
+
+      const items = [];
+      for (let i = 0; i < cellSpecs.length; i++) {
+        const spec = cellSpecs[i];
+        const usedW = drawForeignCell(
+          cellCtx,
+          cellCanvas,
+          spec.entry,
+          cellW,
+          cellH,
+          scale,
+          spec.baseAspect
+        );
+        const px = (i % cols) * strideX + halfGutter;
+        const py = Math.floor(i / cols) * strideY + halfGutter;
+        atlasCtx.drawImage(cellCanvas, 0, 0, usedW, cellH, px, py, usedW, cellH);
+
+        items.push({
+          spriteIndex: spec.spriteIndex,
+          foreignIdx: spec.foreignIdx,
+          rect: {
+            u0: px / atlasW,
+            v0: 1 - (py + cellH) / atlasH,
+            uW: usedW / atlasW,
+            vH: cellH / atlasH,
+            aspect: usedW / cellH
+          }
+        });
+      }
+
+      cellCanvas.width = 0;
+      cellCanvas.height = 0;
+
+      const texture = new THREE.CanvasTexture(atlasCanvas);
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.anisotropy = anisotropy;
+      texture.needsUpdate = true;
+      releaseCanvasAfterUpload(texture, atlasCanvas);
+
+      return { texture, items };
     }
 
     // -------------------------------------------------------------------------
@@ -1527,39 +1704,49 @@
       return out;
     }
 
-    // Build an orthonormal tangent-plane quaternion whose +Z normal points outward
-    // (dP/du x dP/dv) so facing Arabic text is unmirrored and readable.
-    // alignAlongV = true orients +X across the petal face (-dP/dv, upright readable);
-    // alignAlongV = false orients +X along the petal veins (dP/du, knitted weave).
+    // Build an orthonormal tangent-plane quaternion with one consistent upright orientation:
+    //   +X runs along the constant-u horizontal tangent (-dP/dv, viewer-right from outside)
+    //   +Y runs along the vertical surface tangent (upright toward rim/tip)
+    //   +Z is the outward surface normal (dP/du x dP/dv)
+    // Optional roll is kept within +/-1.5 degrees so lines of text follow the surface cleanly.
     const _tu = new THREE.Vector3();
     const _tv = new THREE.Vector3();
     const _nrm = new THREE.Vector3();
-    const _bin = new THREE.Vector3();
     const _axX = new THREE.Vector3();
     const _axY = new THREE.Vector3();
     const _basisMat = new THREE.Matrix4();
 
-    function buildTangentQuaternion(tangentU, tangentV, roll, alignAlongV, outQuat) {
-      _tu.copy(tangentU).normalize();
-      _nrm.crossVectors(_tu, tangentV);
-      if (_nrm.lengthSq() < 1e-8) {
+    function buildTangentQuaternion(tangentU, tangentV, roll, outQuat) {
+      _axX.copy(tangentV).multiplyScalar(-1);
+      if (_axX.lengthSq() < 1e-10) {
+        _axX.set(1, 0, 0);
+      } else {
+        _axX.normalize();
+      }
+
+      _nrm.crossVectors(tangentU, tangentV);
+      if (_nrm.lengthSq() < 1e-10) {
         _nrm.set(0, 0, 1);
       } else {
         _nrm.normalize();
       }
-      // _bin = _nrm x _tu aligns with +dP/dv; -_bin points camera-right on facing surfaces
-      _bin.crossVectors(_nrm, _tu).normalize();
 
-      const c = Math.cos(roll);
-      const s = Math.sin(roll);
-      if (alignAlongV) {
-        // Base axes: X = -_bin (horizontal right), Y = _tu (vertical up), Z = _nrm (outward)
-        _axX.copy(_bin).multiplyScalar(-c).addScaledVector(_tu, s);
-        _axY.copy(_bin).multiplyScalar(s).addScaledVector(_tu, c);
+      // Vertical tangent perpendicular to horizontal baseline in the surface plane
+      _axY.crossVectors(_nrm, _axX);
+      if (_axY.lengthSq() < 1e-10) {
+        _axY.set(0, 1, 0);
       } else {
-        // Base axes: X = _tu (along veins), Y = _bin, Z = _nrm (outward)
-        _axX.copy(_tu).multiplyScalar(c).addScaledVector(_bin, s);
-        _axY.copy(_tu).multiplyScalar(-s).addScaledVector(_bin, c);
+        _axY.normalize();
+      }
+      _axX.crossVectors(_axY, _nrm).normalize();
+
+      if (roll !== 0) {
+        const c = Math.cos(roll);
+        const s = Math.sin(roll);
+        _tu.copy(_axX).multiplyScalar(c).addScaledVector(_axY, s);
+        _tv.copy(_axX).multiplyScalar(-s).addScaledVector(_axY, c);
+        _axX.copy(_tu);
+        _axY.copy(_tv);
       }
 
       _basisMat.makeBasis(_axX, _axY, _nrm);
@@ -1705,9 +1892,97 @@
       sinA: Math.sin(leaf.angle)
     }));
 
-    // Build all flower sprite descriptors:
-    // { x, y, z, qx, qy, qz, qw, scale, phase, r, g, b, phraseIdx }
-    function generateFlowerSprites(totalCount) {
+    // Measure a parametric surface (u in [uMin, uMax], v in [-vMax, +vMax]) and plan
+    // constant-u rows at uniform meridional arc length so row pitch ~ 1.25 * spriteH
+    // and column pitch ~ 1.15 * spriteW across every row without overlap.
+    function planSurfaceGrid(evalPointFn, uMin, uMax, vMax, count, targetCellAspect, minPerBin = 1) {
+      const uSamples = 96;
+      const vSegs = 16;
+      const ptPrevU = new THREE.Vector3();
+      const ptCurrU = new THREE.Vector3();
+      const ptA = new THREE.Vector3();
+      const ptB = new THREE.Vector3();
+
+      const sampleUs = new Float64Array(uSamples + 1);
+      const cumArcU = new Float64Array(uSamples + 1);
+      const sampleWidths = new Float64Array(uSamples + 1);
+
+      const measureRowWidth = (u) => {
+        let width = 0;
+        evalPointFn(u, -vMax, ptA);
+        for (let k = 1; k <= vSegs; k++) {
+          const v = -vMax + (2 * vMax * k) / vSegs;
+          evalPointFn(u, v, ptB);
+          width += ptA.distanceTo(ptB);
+          ptA.copy(ptB);
+        }
+        return width;
+      };
+
+      for (let i = 0; i <= uSamples; i++) {
+        const u = uMin + ((uMax - uMin) * i) / uSamples;
+        sampleUs[i] = u;
+        sampleWidths[i] = measureRowWidth(u);
+        evalPointFn(u, 0, ptCurrU);
+        if (i === 0) {
+          cumArcU[0] = 0;
+        } else {
+          cumArcU[i] = cumArcU[i - 1] + ptPrevU.distanceTo(ptCurrU);
+        }
+        ptPrevU.copy(ptCurrU);
+      }
+
+      const totalArcU = Math.max(1e-4, cumArcU[uSamples]);
+      let surfaceArea = 0;
+      for (let i = 0; i < uSamples; i++) {
+        const ds = cumArcU[i + 1] - cumArcU[i];
+        surfaceArea += 0.5 * (sampleWidths[i] + sampleWidths[i + 1]) * ds;
+      }
+
+      const nominalRowPitch = Math.sqrt(Math.max(1e-6, surfaceArea / (Math.max(1, count) * targetCellAspect)));
+      const maxRows = Math.max(1, Math.floor(count / Math.max(1, minPerBin)));
+      const nU = Math.max(6, Math.min(maxRows, Math.round(totalArcU / nominalRowPitch)));
+
+      const rowUs = new Float64Array(nU);
+      const rowWidths = new Float64Array(nU);
+      const rowWeights = new Array(nU);
+
+      let cursor = 0;
+      for (let iu = 0; iu < nU; iu++) {
+        const targetS = ((iu + 0.5) / nU) * totalArcU;
+        while (cursor < uSamples - 1 && cumArcU[cursor + 1] < targetS) {
+          cursor++;
+        }
+        const s0 = cumArcU[cursor];
+        const s1 = cumArcU[cursor + 1];
+        const frac = s1 > s0 ? (targetS - s0) / (s1 - s0) : 0;
+        const uRow = sampleUs[cursor] + (sampleUs[cursor + 1] - sampleUs[cursor]) * frac;
+        const wRow = sampleWidths[cursor] + (sampleWidths[cursor + 1] - sampleWidths[cursor]) * frac;
+        rowUs[iu] = uRow;
+        rowWidths[iu] = Math.max(1e-4, wRow);
+        rowWeights[iu] = Math.max(0.01, wRow);
+      }
+
+      const rowDu = new Float64Array(nU);
+      for (let iu = 0; iu < nU; iu++) {
+        if (nU === 1) {
+          rowDu[iu] = uMax - uMin;
+        } else if (iu === 0) {
+          rowDu[iu] = Math.max(1e-4, rowUs[1] - rowUs[0]);
+        } else if (iu === nU - 1) {
+          rowDu[iu] = Math.max(1e-4, rowUs[nU - 1] - rowUs[nU - 2]);
+        } else {
+          rowDu[iu] = Math.max(1e-4, 0.5 * (rowUs[iu + 1] - rowUs[iu - 1]));
+        }
+      }
+
+      const rowCounts = distributeCounts(count, rowWeights, minPerBin);
+      return { nU, rowUs, rowDu, rowWidths, rowCounts, rowPitchAvg: totalArcU / nU };
+    }
+
+    // Build all flower sprite descriptors on structured non-overlapping surface grids:
+    // { x, y, z, qx, qy, qz, qw, scale, maxW, maxH, phase, r, g, b, phraseIdx }
+    function generateFlowerSprites(totalCount, refAspect = 2.45) {
       const sprites = [];
       const tmpSrgb = { r: 1, g: 1, b: 1 };
       const pCenter = new THREE.Vector3();
@@ -1719,6 +1994,11 @@
       const dPdv = new THREE.Vector3();
       const tmpQuat = new THREE.Quaternion();
 
+      const ROW_PITCH_MULT = 1.25;
+      const COL_PITCH_MULT = 1.15;
+      const targetCellAspect = (COL_PITCH_MULT / ROW_PITCH_MULT) * Math.max(1.4, refAspect);
+      const MAX_ROLL_RAD = 0.04; // +/- 0.02 rad (~1.15 deg) max normal rotation
+
       // Proportional budget: 45% outer petals, 37.5% inner petals, 9.5% stem, 8% leaves
       const outerPerPetal = Math.max(40, Math.round(totalCount * 0.15));
       const innerPerPetal = Math.max(34, Math.round(totalCount * 0.125));
@@ -1728,10 +2008,21 @@
         totalCount - (3 * outerPerPetal + 3 * innerPerPetal + 2 * leafPerLeaf)
       );
 
-      // Compensate sprite size smoothly between desktop (~21.6k) and phone (~9.2k)
-      const densityScale = Math.pow(21600 / Math.max(1200, totalCount), 0.27);
+      let prevPhraseIdx = -1;
+      const pickPhraseIdx = () => {
+        const n = SAFE_PHRASES.length;
+        if (n <= 1) return 0;
+        let idx = Math.floor(rng() * n);
+        if (idx === prevPhraseIdx) {
+          idx = (idx + 1 + Math.floor(rng() * (n - 1))) % n;
+        }
+        prevPhraseIdx = idx;
+        return idx;
+      };
 
-      const pushSprite = (pos, quat, scale, srgb) => {
+      const pushSprite = (pos, quat, maxW, maxH, srgb) => {
+        const safeW = Math.max(0.002, maxW);
+        const safeH = Math.max(0.001, maxH);
         sprites.push({
           x: pos.x,
           y: pos.y,
@@ -1740,57 +2031,54 @@
           qy: quat.y,
           qz: quat.z,
           qw: quat.w,
-          scale,
+          scale: Math.max(safeW, safeH),
+          maxW: safeW,
+          maxH: safeH,
           phase: rng() * Math.PI * 2,
           r: Math.max(0, Math.min(1, srgb.r)),
           g: Math.max(0, Math.min(1, srgb.g)),
           b: Math.max(0, Math.min(1, srgb.b)),
-          phraseIdx: Math.floor(rng() * SAFE_PHRASES.length)
+          phraseIdx: pickPhraseIdx()
         });
       };
 
       // -----------------------------------------------------------------------
-      // 1) Sample all 6 closed-cup petals with surface-area-proportional density
-      //    so the lips and broad sides are richly knitted with zero base clumping.
+      // 1) All 6 closed-cup petals: regular grid (constant-u rows, constant-v columns)
+      //    Row pitch ~ 1.25x sprite height, column pitch ~ 1.15x sprite width.
+      //    Sprite size scales smoothly with local petal width so every row holds
+      //    a whole number of upright, horizontal phrases with zero overlap.
       // -----------------------------------------------------------------------
-      const eps = 0.004;
+      const eps = 0.003;
 
       FLOWER_PETALS.forEach((petal) => {
         const count = petal.ring === 'outer' ? outerPerPetal : innerPerPetal;
-        const nU = Math.max(18, Math.min(56, Math.round(Math.sqrt(count * 0.88))));
+        const uMin = 0.025;
+        const uMax = 0.982;
+        const vMax = 0.96;
+        const vSpan = vMax * 2;
 
-        const uMin = 0.02;
-        const uMax = 0.985;
-        const du = (uMax - uMin) / Math.max(1, nU - 1);
+        const grid = planSurfaceGrid(
+          (u, v, out) => evaluatePetalPoint(petal, u, v, out),
+          uMin,
+          uMax,
+          vMax,
+          count,
+          targetCellAspect,
+          1
+        );
 
-        const rowUs = [];
-        const rowWeights = [];
-        for (let iu = 0; iu < nU; iu++) {
-          const uRow = uMin + iu * du;
-          const rRow = cupRadiusProfile(uRow) * petal.rScale;
-          const wRow = petalArcProfile(uRow);
-          // True circumferential area weighting + modest lip emphasis, preventing base pileup
-          const lipBoost = 0.90 + 0.34 * smoothstep(0.55, 0.98, uRow);
-          rowUs.push(uRow);
-          rowWeights.push(Math.max(0.06, rRow * wRow * lipBoost));
-        }
-
-        const rowCounts = distributeCounts(count, rowWeights, 2);
-
-        for (let iu = 0; iu < nU; iu++) {
-          const uBase = rowUs[iu];
-          const nV = rowCounts[iu];
-          const vSpan = 1.92; // spans [-0.96, +0.96] across petal face
-          const dv = nV > 1 ? vSpan / (nV - 1) : 0.32;
-          const rowStagger = (iu % 2 === 0 ? -0.22 : 0.22) * dv;
+        for (let iu = 0; iu < grid.nU; iu++) {
+          const uBase = grid.rowUs[iu];
+          const duRow = grid.rowDu[iu];
+          const nV = grid.rowCounts[iu];
+          const dv = vSpan / Math.max(1, nV);
+          const avgColPitch = grid.rowWidths[iu] / Math.max(1, nV);
 
           for (let iv = 0; iv < nV; iv++) {
-            const vBase = nV === 1
-              ? (rng() - 0.5) * 0.14
-              : -vSpan * 0.5 + iv * dv + rowStagger * 0.45;
-
-            const u = Math.max(0.015, Math.min(0.99, uBase + (rng() - 0.5) * du * 0.78));
-            const v = Math.max(-0.97, Math.min(0.97, vBase + (rng() - 0.5) * dv * 0.68));
+            const vBase = -vMax + (iv + 0.5) * dv;
+            // Tiny +/-2.5% jitter keeps rows and columns clean without looking mechanical
+            const u = Math.max(0.015, Math.min(0.99, uBase + (rng() - 0.5) * duRow * 0.05));
+            const v = Math.max(-0.97, Math.min(0.97, vBase + (rng() - 0.5) * dv * 0.05));
 
             evaluatePetalPoint(petal, u, v, pCenter);
 
@@ -1801,18 +2089,19 @@
 
             evaluatePetalPoint(petal, u0, v, pU0);
             evaluatePetalPoint(petal, u1, v, pU1);
-            dPdu.subVectors(pU1, pU0);
+            dPdu.subVectors(pU1, pU0).divideScalar(Math.max(1e-5, u1 - u0));
 
             evaluatePetalPoint(petal, u, v0, pV0);
             evaluatePetalPoint(petal, u, v1, pV1);
-            dPdv.subVectors(pV1, pV0);
+            dPdv.subVectors(pV1, pV0).divideScalar(Math.max(1e-5, v1 - v0));
 
-            // Knitted surface: mix upright horizontal-facing phrases (~54%) and vein-aligned weave (~46%)
-            const alignAlongV = rng() < 0.54;
-            const roll = alignAlongV
-              ? (rng() - 0.5) * 0.52
-              : (rng() - 0.5) * 0.46;
-            buildTangentQuaternion(dPdu, dPdv, roll, alignAlongV, tmpQuat);
+            const roll = (rng() - 0.5) * MAX_ROLL_RAD;
+            buildTangentQuaternion(dPdu, dPdv, roll, tmpQuat);
+
+            const localRowPitch = Math.min(grid.rowPitchAvg * 1.12, dPdu.length() * duRow);
+            const localColPitch = Math.min(avgColPitch * 1.10, dPdv.length() * dv);
+            const maxH = localRowPitch / ROW_PITCH_MULT;
+            const maxW = localColPitch / COL_PITCH_MULT;
 
             // Three-dimensional plum -> warm rose gradient (#ab2b6d..#f88dc3)
             const absV = Math.abs(v);
@@ -1845,109 +2134,150 @@
               lerpSrgb(tmpSrgb, PALETTE.rimPearl, pearlAmount, tmpSrgb);
             }
 
-            const wordVar = (0.85 + rng() * 0.26) * petal.shadeBias * underEdgeDim;
+            const wordVar = (0.88 + rng() * 0.20) * petal.shadeBias * underEdgeDim;
             tmpSrgb.r *= wordVar;
             tmpSrgb.g *= wordVar;
             tmpSrgb.b *= wordVar;
 
-            // Fine knitted calligraphy scale, smaller at base so throat stays clean
-            const baseScale = 0.118 + 0.036 * smoothstep(0.05, 0.42, u) - 0.020 * smoothstep(0.78, 1.0, u);
-            const scale = baseScale * densityScale * (0.86 + rng() * 0.28);
-            pushSprite(pCenter, tmpQuat, scale, tmpSrgb);
+            pushSprite(pCenter, tmpQuat, maxW, maxH, tmpSrgb);
           }
         }
       });
 
       // -----------------------------------------------------------------------
       // 2) Bright Mint-Green Stem from y = -1.25 to y = 0.04 (#47e999)
+      //    Vertical rows following the stem, horizontal upright text wrapping cleanly.
       // -----------------------------------------------------------------------
-      const nStemRings = Math.max(26, Math.round(stemCount / 14));
-      const stemRingWeights = new Array(nStemRings).fill(1);
-      for (let rIdx = 0; rIdx < nStemRings; rIdx++) {
-        const t = rIdx / Math.max(1, nStemRings - 1);
-        stemRingWeights[rIdx] = 1.0 + 0.22 * Math.exp(-t * 5.0);
-      }
-      const stemRingCounts = distributeCounts(stemCount, stemRingWeights, 4);
+      {
+        const stemSamples = 64;
+        const tMin = 0.01;
+        const tMax = 0.99;
+        const sampleTs = new Float64Array(stemSamples + 1);
+        const cumStemS = new Float64Array(stemSamples + 1);
+        const sampleCirc = new Float64Array(stemSamples + 1);
+        const stemRadiusAt = (t) => 0.105 + 0.028 * Math.exp(-t * 7.5);
 
-      for (let rIdx = 0; rIdx < nStemRings; rIdx++) {
-        const tBase = rIdx / Math.max(1, nStemRings - 1);
-        const nAround = stemRingCounts[rIdx];
-        const angleOffset = (rIdx % 2) * (Math.PI / Math.max(1, nAround));
+        let prevC = sampleStemCenter(tMin);
+        for (let i = 0; i <= stemSamples; i++) {
+          const t = tMin + ((tMax - tMin) * i) / stemSamples;
+          const c = sampleStemCenter(t);
+          sampleTs[i] = t;
+          sampleCirc[i] = Math.PI * 2 * stemRadiusAt(t);
+          cumStemS[i] = i === 0
+            ? 0
+            : cumStemS[i - 1] + Math.hypot(c.x - prevC.x, c.y - prevC.y, c.z - prevC.z);
+          prevC = c;
+        }
 
-        for (let aIdx = 0; aIdx < nAround; aIdx++) {
-          const t = Math.max(0.0, Math.min(1.0, tBase + (rng() - 0.5) * (0.75 / nStemRings)));
-          const c0 = sampleStemCenter(Math.max(0, t - 0.01));
-          const c1 = sampleStemCenter(Math.min(1, t + 0.01));
-          const center = sampleStemCenter(t);
+        const totalStemArc = Math.max(1e-4, cumStemS[stemSamples]);
+        let stemArea = 0;
+        for (let i = 0; i < stemSamples; i++) {
+          stemArea += 0.5 * (sampleCirc[i] + sampleCirc[i + 1]) * (cumStemS[i + 1] - cumStemS[i]);
+        }
 
-          // Stem tangent pointing UP toward the tulip base
-          dPdu.set(c0.x - c1.x, c0.y - c1.y, c0.z - c1.z).normalize();
+        const stemNominalRowPitch = Math.sqrt(Math.max(1e-6, stemArea / (stemCount * targetCellAspect)));
+        const maxRings = Math.max(4, Math.floor(stemCount / 4));
+        const nStemRings = Math.max(14, Math.min(maxRings, Math.round(totalStemArc / stemNominalRowPitch)));
+        const stemRowPitch = totalStemArc / nStemRings;
 
-          const radius = 0.105 + 0.028 * Math.exp(-t * 7.5);
-          const angle = angleOffset + (aIdx / nAround) * Math.PI * 2 + (rng() - 0.5) * 0.28;
-          const radialFill = 0.90 + rng() * 0.14;
-
-          pCenter.set(
-            center.x + Math.cos(angle) * radius * radialFill,
-            center.y + (rng() - 0.5) * 0.012,
-            center.z + Math.sin(angle) * radius * radialFill
-          );
-
-          dPdv.set(-Math.sin(angle), 0, Math.cos(angle));
-          const alignAlongV = rng() < 0.42;
-          buildTangentQuaternion(dPdu, dPdv, (rng() - 0.5) * 0.34, alignAlongV, tmpQuat);
-
-          const stemGrad = Math.max(0, Math.min(1, 0.25 + (1.0 - t) * 0.62 + (rng() - 0.5) * 0.18));
-          if (stemGrad < 0.55) {
-            lerpSrgb(PALETTE.mintDeep, PALETTE.mintMain, stemGrad / 0.55, tmpSrgb);
-          } else {
-            lerpSrgb(PALETTE.mintMain, PALETTE.mintBright, (stemGrad - 0.55) / 0.45 * 0.55, tmpSrgb);
+        const ringTs = new Float64Array(nStemRings);
+        const stemRingWeights = new Array(nStemRings);
+        let cursor = 0;
+        for (let rIdx = 0; rIdx < nStemRings; rIdx++) {
+          const targetS = ((rIdx + 0.5) / nStemRings) * totalStemArc;
+          while (cursor < stemSamples - 1 && cumStemS[cursor + 1] < targetS) {
+            cursor++;
           }
-          const bottomFade = 1.0 - smoothstep(0.92, 1.0, t) * 0.22;
-          const stemVar = bottomFade * (0.88 + rng() * 0.22);
-          tmpSrgb.r *= stemVar;
-          tmpSrgb.g *= stemVar;
-          tmpSrgb.b *= stemVar;
+          const s0 = cumStemS[cursor];
+          const s1 = cumStemS[cursor + 1];
+          const frac = s1 > s0 ? (targetS - s0) / (s1 - s0) : 0;
+          const tRow = sampleTs[cursor] + (sampleTs[cursor + 1] - sampleTs[cursor]) * frac;
+          ringTs[rIdx] = tRow;
+          stemRingWeights[rIdx] = Math.PI * 2 * stemRadiusAt(tRow);
+        }
 
-          const scale = 0.095 * densityScale * (0.86 + rng() * 0.26);
-          pushSprite(pCenter, tmpQuat, scale, tmpSrgb);
+        const stemRingCounts = distributeCounts(stemCount, stemRingWeights, 4);
+        const dtAvg = (tMax - tMin) / nStemRings;
+
+        for (let rIdx = 0; rIdx < nStemRings; rIdx++) {
+          const tBase = ringTs[rIdx];
+          const nAround = stemRingCounts[rIdx];
+          const dAngle = (Math.PI * 2) / Math.max(1, nAround);
+
+          for (let aIdx = 0; aIdx < nAround; aIdx++) {
+            const t = Math.max(0.0, Math.min(1.0, tBase + (rng() - 0.5) * dtAvg * 0.04));
+            const c0 = sampleStemCenter(Math.max(0, t - 0.008));
+            const c1 = sampleStemCenter(Math.min(1, t + 0.008));
+            const center = sampleStemCenter(t);
+
+            // Stem tangent pointing UP toward the tulip base
+            dPdu.set(c0.x - c1.x, c0.y - c1.y, c0.z - c1.z).normalize();
+
+            const radius = stemRadiusAt(t);
+            const angle = (aIdx + 0.5) * dAngle + (rng() - 0.5) * dAngle * 0.04;
+
+            pCenter.set(
+              center.x + Math.cos(angle) * radius,
+              center.y,
+              center.z + Math.sin(angle) * radius
+            );
+
+            dPdv.set(-Math.sin(angle), 0, Math.cos(angle));
+            const roll = (rng() - 0.5) * MAX_ROLL_RAD;
+            buildTangentQuaternion(dPdu, dPdv, roll, tmpQuat);
+
+            const maxH = stemRowPitch / ROW_PITCH_MULT;
+            const maxW = (radius * dAngle) / COL_PITCH_MULT;
+
+            const stemGrad = Math.max(0, Math.min(1, 0.25 + (1.0 - t) * 0.62 + (rng() - 0.5) * 0.14));
+            if (stemGrad < 0.55) {
+              lerpSrgb(PALETTE.mintDeep, PALETTE.mintMain, stemGrad / 0.55, tmpSrgb);
+            } else {
+              lerpSrgb(PALETTE.mintMain, PALETTE.mintBright, (stemGrad - 0.55) / 0.45 * 0.55, tmpSrgb);
+            }
+            const bottomFade = 1.0 - smoothstep(0.92, 1.0, t) * 0.22;
+            const stemVar = bottomFade * (0.90 + rng() * 0.18);
+            tmpSrgb.r *= stemVar;
+            tmpSrgb.g *= stemVar;
+            tmpSrgb.b *= stemVar;
+
+            pushSprite(pCenter, tmpQuat, maxW, maxH, tmpSrgb);
+          }
         }
       }
 
       // -----------------------------------------------------------------------
       // 3) Two Distinct Bright Mint-Green Tulip Leaves (#47e999)
+      //    Regular rows across the leaf width, upright horizontal text, no overlap.
       // -----------------------------------------------------------------------
       FLOWER_LEAVES.forEach((leaf) => {
         const count = leafPerLeaf;
-        const nU = Math.max(14, Math.min(34, Math.round(Math.sqrt(count * 1.45))));
-        const uMin = 0.03;
-        const uMax = 0.97;
-        const du = (uMax - uMin) / Math.max(1, nU - 1);
+        const uMin = 0.035;
+        const uMax = 0.955;
+        const vMax = 0.94;
+        const vSpan = vMax * 2;
 
-        const rowUs = [];
-        const rowWeights = [];
-        for (let iu = 0; iu < nU; iu++) {
-          const uRow = uMin + iu * du;
-          rowUs.push(uRow);
-          rowWeights.push(0.18 + 0.82 * leafWidthProfile(uRow));
-        }
+        const grid = planSurfaceGrid(
+          (u, v, out) => evaluateLeafPoint(leaf, u, v, out),
+          uMin,
+          uMax,
+          vMax,
+          count,
+          targetCellAspect,
+          1
+        );
 
-        const rowCounts = distributeCounts(count, rowWeights, 2);
-
-        for (let iu = 0; iu < nU; iu++) {
-          const uBase = rowUs[iu];
-          const nV = rowCounts[iu];
-          const vSpan = 1.88;
-          const dv = nV > 1 ? vSpan / (nV - 1) : 0.34;
-          const stagger = (iu % 2 === 0 ? -0.20 : 0.20) * dv;
+        for (let iu = 0; iu < grid.nU; iu++) {
+          const uBase = grid.rowUs[iu];
+          const duRow = grid.rowDu[iu];
+          const nV = grid.rowCounts[iu];
+          const dv = vSpan / Math.max(1, nV);
+          const avgColPitch = grid.rowWidths[iu] / Math.max(1, nV);
 
           for (let iv = 0; iv < nV; iv++) {
-            const vBase = nV === 1
-              ? (rng() - 0.5) * 0.14
-              : -vSpan * 0.5 + iv * dv + stagger * 0.45;
-
-            const u = Math.max(0.02, Math.min(0.98, uBase + (rng() - 0.5) * du * 0.72));
-            const v = Math.max(-0.95, Math.min(0.95, vBase + (rng() - 0.5) * dv * 0.60));
+            const vBase = -vMax + (iv + 0.5) * dv;
+            const u = Math.max(0.02, Math.min(0.98, uBase + (rng() - 0.5) * duRow * 0.05));
+            const v = Math.max(-0.95, Math.min(0.95, vBase + (rng() - 0.5) * dv * 0.05));
 
             evaluateLeafPoint(leaf, u, v, pCenter);
 
@@ -1958,29 +2288,33 @@
 
             evaluateLeafPoint(leaf, u0, v, pU0);
             evaluateLeafPoint(leaf, u1, v, pU1);
-            dPdu.subVectors(pU1, pU0);
+            dPdu.subVectors(pU1, pU0).divideScalar(Math.max(1e-5, u1 - u0));
 
             evaluateLeafPoint(leaf, u, v0, pV0);
             evaluateLeafPoint(leaf, u, v1, pV1);
-            dPdv.subVectors(pV1, pV0);
+            dPdv.subVectors(pV1, pV0).divideScalar(Math.max(1e-5, v1 - v0));
 
-            const alignAlongV = rng() < 0.36;
-            buildTangentQuaternion(dPdu, dPdv, (rng() - 0.5) * 0.30, alignAlongV, tmpQuat);
+            const roll = (rng() - 0.5) * MAX_ROLL_RAD;
+            buildTangentQuaternion(dPdu, dPdv, roll, tmpQuat);
+
+            const localRowPitch = Math.min(grid.rowPitchAvg * 1.12, dPdu.length() * duRow);
+            const localColPitch = Math.min(avgColPitch * 1.10, dPdv.length() * dv);
+            const maxH = localRowPitch / ROW_PITCH_MULT;
+            const maxW = localColPitch / COL_PITCH_MULT;
 
             const edgeLift = 0.24 * smoothstep(0.55, 0.95, Math.abs(v));
-            const leafGrad = Math.max(0, Math.min(1, 0.22 + u * 0.56 + edgeLift + (rng() - 0.5) * 0.14));
+            const leafGrad = Math.max(0, Math.min(1, 0.22 + u * 0.56 + edgeLift + (rng() - 0.5) * 0.12));
             if (leafGrad < 0.52) {
               lerpSrgb(PALETTE.mintDeep, PALETTE.mintMain, leafGrad / 0.52, tmpSrgb);
             } else {
               lerpSrgb(PALETTE.mintMain, PALETTE.mintBright, (leafGrad - 0.52) / 0.48 * 0.65, tmpSrgb);
             }
-            const leafVar = 0.88 + rng() * 0.22;
+            const leafVar = 0.90 + rng() * 0.18;
             tmpSrgb.r *= leafVar;
             tmpSrgb.g *= leafVar;
             tmpSrgb.b *= leafVar;
 
-            const scale = (0.108 - 0.026 * u) * densityScale * (0.86 + rng() * 0.26);
-            pushSprite(pCenter, tmpQuat, scale, tmpSrgb);
+            pushSprite(pCenter, tmpQuat, maxW, maxH, tmpSrgb);
           }
         }
       });
@@ -2020,7 +2354,7 @@
     const camera = new THREE.PerspectiveCamera(
       40,
       window.innerWidth / window.innerHeight,
-      0.1,
+      0.03,
       60
     );
 
@@ -2043,10 +2377,25 @@
     const phraseTexScale = initialNarrow ? 2.0 : 2.6;
     const foreignAtlasScale = initialNarrow ? 1.4 : 1.6;
 
-    const phraseAssets = SAFE_PHRASES.map((phrase) =>
-      createPhraseTexture(phrase, 'rtl', phraseTexScale, maxAnisotropy)
-    );
-    const allSprites = generateFlowerSprites(TOTAL_SPRITES);
+    let baseAtlasFailed = false;
+    const phraseAssets = SAFE_PHRASES.map((phrase) => {
+      try {
+        const asset = createPhraseTexture(phrase, 'rtl', phraseTexScale, maxAnisotropy, maxTextureSize);
+        if (!asset) baseAtlasFailed = true;
+        return asset;
+      } catch (_err) {
+        baseAtlasFailed = true;
+        return null;
+      }
+    });
+    const validPhraseAspects = phraseAssets
+      .filter((a) => a && Number.isFinite(a.aspect) && a.aspect > 0)
+      .map((a) => a.aspect)
+      .sort((a, b) => a - b);
+    const refPhraseAspect = validPhraseAspects.length > 0
+      ? validPhraseAspects[Math.min(validPhraseAspects.length - 1, Math.floor(validPhraseAspects.length * 0.50))]
+      : 2.35;
+    const allSprites = generateFlowerSprites(TOTAL_SPRITES, refPhraseAspect);
     const languageList = UI ? UI.languages : [];
     const multilingual = assignMultilingualSprites(allSprites, languageList);
     if (UI) {
@@ -2127,8 +2476,8 @@
 
     const sharedPlane = new THREE.PlaneGeometry(1, 1);
 
-    // Shared shader uniforms calibrated for lush knitted NormalBlending at desktop & phone densities
-    const alphaGain = allSprites.length >= 15000 ? 0.86 : 0.92;
+    // Shared shader uniforms calibrated for clean non-overlapping NormalBlending at desktop & phone densities
+    const alphaGain = allSprites.length >= 15000 ? 0.95 : 0.98;
     const sharedUniforms = {
       uTime: { value: 0 },
       uNearDepth: { value: 3.5 },
@@ -2181,7 +2530,8 @@
         // Exact XY projection with slight forward depth bias so sprites on curved petals
         // pass the depth-occluder cleanly while petals behind remain occluded.
         vec4 clipPos = projectionMatrix * mvPosition;
-        vec4 biasClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + 0.026, 1.0);
+        float zBias = min(0.026, max(0.0, (-mvPosition.z - 0.035) * 0.45));
+        vec4 biasClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + zBias, 1.0);
         gl_Position = vec4(clipPos.xy, biasClip.z * (clipPos.w / max(0.0001, biasClip.w)), clipPos.w);
       }
     `;
@@ -2200,14 +2550,16 @@
         vec4 tex = texture2D(uMap, vUv);
         if (tex.a < 0.025) discard;
 
-        vec3 col = vColor * tex.rgb * (vDepthFade * vShimmer * vFacing);
+        // Glyph textures are pure white on transparent black; use vColor directly to avoid
+        // double-premultiplied mipmap darkening at distance while keeping crisp edges up close.
+        vec3 col = vColor * (vDepthFade * vShimmer * vFacing * 1.24);
         // Hue-preserving soft highlight shoulder keeps dark shadows untouched while preventing white peak blowout
         float peak = max(col.r, max(col.g, col.b));
-        if (peak > 0.78) {
-          float softPeak = 0.78 + 0.22 * (1.0 - exp(-(peak - 0.78) / 0.22));
+        if (peak > 0.82) {
+          float softPeak = 0.82 + 0.18 * (1.0 - exp(-(peak - 0.82) / 0.18));
           col *= softPeak / peak;
         }
-        float alpha = clamp(tex.a * uAlpha, 0.0, 1.0);
+        float alpha = clamp(pow(tex.a, 0.50) * uAlpha, 0.0, 1.0);
         gl_FragColor = vec4(col, alpha);
       }
     `;
@@ -2218,23 +2570,19 @@
     const dummyScale = new THREE.Vector3();
     const dummyColor = new THREE.Color();
 
+    // Per-phrase metadata for on-demand hi-res texture LOD swapping
+    const phraseEntries = [];
+
     buckets.forEach((bucket, phraseIndex) => {
-      if (bucket.length === 0) {
-        const unused = phraseAssets[phraseIndex];
-        if (unused && unused.texture) {
-          if (unused.texture.image) {
-            unused.texture.image.width = 0;
-            unused.texture.image.height = 0;
-            unused.texture.image = null;
-          }
-          unused.texture.onUpdate = null;
-          unused.texture.dispose();
+      const asset = phraseAssets[phraseIndex];
+      if (bucket.length === 0 || !asset) {
+        if (asset && asset.texture) {
+          disposeTextureSafely(asset.texture);
         }
         return;
       }
 
-      const { texture, aspect } = phraseAssets[phraseIndex];
-      const widthFactor = 1.18 * Math.pow(aspect / 2.6, 0.42);
+      const { texture, aspect } = asset;
 
       const material = new THREE.ShaderMaterial({
         uniforms: {
@@ -2264,8 +2612,9 @@
         const sp = bucket[i];
         dummyPos.set(sp.x, sp.y, sp.z);
         dummyQuat.set(sp.qx, sp.qy, sp.qz, sp.qw);
-        const worldW = sp.scale * widthFactor;
-        const worldH = worldW / aspect;
+        // Preserve true phrase aspect ratio inside its non-overlapping grid cell (no squashing)
+        const worldH = Math.min(sp.maxH, sp.maxW / aspect);
+        const worldW = worldH * aspect;
         dummyScale.set(worldW, worldH, 1);
         dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
         mesh.setMatrixAt(i, dummyMatrix);
@@ -2284,17 +2633,39 @@
       mesh.geometry = instGeom;
 
       flowerGroup.add(mesh);
+
+      phraseEntries.push({
+        phraseIndex,
+        phrase: SAFE_PHRASES[phraseIndex],
+        material,
+        baseTexture: texture,
+        aspect,
+        sprites: bucket
+      });
     });
 
     // Batched InstancedMesh for all minority world-language translations (single texture atlas)
+    // Plus a lightweight overlay InstancedMesh for hi-res on-screen cell rebuilds when zoomed deep
+    const MAX_FOREIGN_HIRES_CELLS = 4;
+    let foreignState = null;
+    let onForeignBaseRefreshed = null;
+
     if (multilingual.foreignSprites.length > 0) {
-      let foreignAtlas = createForeignAtlas(
-        multilingual.foreignRows,
-        foreignAtlasScale,
-        maxAnisotropy,
-        maxTextureSize
-      );
-      if (foreignAtlas) {
+      let foreignAtlas = null;
+      try {
+        foreignAtlas = createForeignAtlas(
+          multilingual.foreignRows,
+          foreignAtlasScale,
+          maxAnisotropy,
+          maxTextureSize
+        );
+      } catch (_err) {
+        foreignAtlas = null;
+      }
+
+      if (!foreignAtlas) {
+        baseAtlasFailed = true;
+      } else {
         const atlasVertexShader = /* glsl */ `
           attribute float aPhase;
           attribute vec4 aUvRect;
@@ -2340,7 +2711,8 @@
 
             // Exact XY projection with slight forward depth bias matching Arabic cup sprites
             vec4 clipPos = projectionMatrix * mvPosition;
-            vec4 biasClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + 0.026, 1.0);
+            float zBias = min(0.026, max(0.0, (-mvPosition.z - 0.035) * 0.45));
+            vec4 biasClip = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + zBias, 1.0);
             gl_Position = vec4(clipPos.xy, biasClip.z * (clipPos.w / max(0.0001, biasClip.w)), clipPos.w);
           }
         `;
@@ -2370,32 +2742,77 @@
         const phaseArray = new Float32Array(foreignCount);
         const uvRectArray = new Float32Array(foreignCount * 4);
         const uvRectAttr = new THREE.InstancedBufferAttribute(uvRectArray, 4);
+        const foreignBaseMatrices = Array.from({ length: foreignCount }, () => new THREE.Matrix4());
+        const foreignBaseAspects = new Float32Array(foreignCount);
+
+        // Lightweight hi-res overlay mesh rendering only the nearest on-screen rebuilt cells
+        const foreignHiresMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uMap: { value: foreignAtlas.texture },
+            uTime: sharedUniforms.uTime,
+            uNearDepth: sharedUniforms.uNearDepth,
+            uFarDepth: sharedUniforms.uFarDepth,
+            uAlpha: sharedUniforms.uAlpha
+          },
+          vertexShader: atlasVertexShader,
+          fragmentShader,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          side: THREE.DoubleSide,
+          blending: THREE.NormalBlending
+        });
+        const foreignHiresMesh = new THREE.InstancedMesh(sharedPlane, foreignHiresMat, MAX_FOREIGN_HIRES_CELLS);
+        foreignHiresMesh.frustumCulled = false;
+        foreignHiresMesh.renderOrder = 1;
+        foreignHiresMesh.count = 0;
+        foreignHiresMesh.visible = false;
+
+        const hiresPhaseArray = new Float32Array(MAX_FOREIGN_HIRES_CELLS);
+        const hiresUvRectArray = new Float32Array(MAX_FOREIGN_HIRES_CELLS * 4);
+        const hiresPhaseAttr = new THREE.InstancedBufferAttribute(hiresPhaseArray, 1);
+        const hiresUvRectAttr = new THREE.InstancedBufferAttribute(hiresUvRectArray, 4);
+        for (let i = 0; i < MAX_FOREIGN_HIRES_CELLS; i++) {
+          foreignHiresMesh.setMatrixAt(i, dummyMatrix.makeScale(0, 0, 0));
+          foreignHiresMesh.setColorAt(i, dummyColor.setRGB(1, 1, 1));
+        }
+        foreignHiresMesh.instanceMatrix.needsUpdate = true;
+        if (foreignHiresMesh.instanceColor) foreignHiresMesh.instanceColor.needsUpdate = true;
+        const foreignHiresGeom = sharedPlane.clone();
+        foreignHiresGeom.setAttribute('aPhase', hiresPhaseAttr);
+        foreignHiresGeom.setAttribute('aUvRect', hiresUvRectAttr);
+        foreignHiresMesh.geometry = foreignHiresGeom;
+
+        const suppressedForeignIndices = new Set();
 
         const applyForeignAtlas = (atlas) => {
+          if (typeof onForeignBaseRefreshed === 'function') {
+            onForeignBaseRefreshed(atlas);
+          }
           const prevTexture = foreignAtlas ? foreignAtlas.texture : null;
           foreignAtlas = atlas;
           foreignMat.uniforms.uMap.value = atlas.texture;
+          if (!foreignHiresMesh.visible) {
+            foreignHiresMat.uniforms.uMap.value = atlas.texture;
+          }
           if (prevTexture && prevTexture !== atlas.texture) {
-            if (prevTexture.image) {
-              prevTexture.image.width = 0;
-              prevTexture.image.height = 0;
-              prevTexture.image = null;
-            }
-            prevTexture.onUpdate = null;
-            prevTexture.dispose();
+            disposeTextureSafely(prevTexture);
           }
 
+          suppressedForeignIndices.clear();
           for (let i = 0; i < foreignCount; i++) {
             const sp = multilingual.foreignSprites[i];
             const rect = atlas.uvRects[sp.foreignIdx];
-            const widthFactor = 0.88 * Math.pow(rect.aspect / 2.5, 0.36);
 
             dummyPos.set(sp.x, sp.y, sp.z);
             dummyQuat.set(sp.qx, sp.qy, sp.qz, sp.qw);
-            const worldW = sp.scale * widthFactor;
-            const worldH = worldW / rect.aspect;
+            // Fit foreign phrase cleanly inside its grid cell without squashing or overlap
+            const worldH = Math.min(sp.maxH, sp.maxW / rect.aspect);
+            const worldW = worldH * rect.aspect;
             dummyScale.set(worldW, worldH, 1);
             dummyMatrix.compose(dummyPos, dummyQuat, dummyScale);
+            foreignBaseMatrices[i].copy(dummyMatrix);
+            foreignBaseAspects[i] = rect.aspect;
             foreignMesh.setMatrixAt(i, dummyMatrix);
 
             uvRectArray[i * 4] = rect.u0;
@@ -2425,6 +2842,23 @@
         foreignMesh.geometry = foreignGeom;
 
         flowerGroup.add(foreignMesh);
+        flowerGroup.add(foreignHiresMesh);
+
+        foreignState = {
+          sprites: multilingual.foreignSprites,
+          rows: multilingual.foreignRows,
+          getBaseAtlas: () => foreignAtlas,
+          baseMesh: foreignMesh,
+          baseMatrices: foreignBaseMatrices,
+          baseAspects: foreignBaseAspects,
+          suppressedIndices: suppressedForeignIndices,
+          hiresMesh: foreignHiresMesh,
+          hiresMat: foreignHiresMat,
+          hiresPhaseArray,
+          hiresPhaseAttr,
+          hiresUvRectArray,
+          hiresUvRectAttr
+        };
 
         // Refresh the Hangul atlas asynchronously if the embedded font finishes loading later;
         // never block scene construction or the animation loop on font promises.
@@ -2471,18 +2905,20 @@
     flowerBox.getCenter(flowerCenter);
 
     // -------------------------------------------------------------------------
-    // Responsive Camera Framing, Hand-Rolled Orbit/Zoom Controls & Auto-Orbit
-    // Lowers default camera to 12.5-13.5° above flower midpoint so overlaps show
-    // clearly, supports mouse/touch drag rotation, wheel & two-finger pinch zoom,
-    // smooth ~8%/frame damping, and auto-orbit that resumes 3s after user input.
+    // Responsive Camera Framing, Unclamped Quaternion Trackball & Auto-Orbit
+    // Keeps camera offset as a Vector3 around lookTarget rotated via quaternion
+    // (horizontal drag around world up, vertical drag around camera's right axis)
+    // with zero polar clamp and zero gimbal flip, smooth ~8%/frame damping,
+    // pinch & wheel zoom into the bloom, and world-up auto-orbit resuming after 3s.
     // -------------------------------------------------------------------------
     const ORBIT_PERIOD = 25.0; // seconds for a full slow 360-degree orbit
     const AUTO_ORBIT_SPEED = (Math.PI * 2) / ORBIT_PERIOD;
-    const MIN_ELEVATION = 0.08;
-    const MAX_ELEVATION = 0.85;
     const DAMPING_PER_FRAME = 0.08;
     const IDLE_RESUME_DELAY_MS = 3000;
     const IDLE_RAMP_MS = 1200;
+
+    const WORLD_UP = new THREE.Vector3(0, 1, 0);
+    const WORLD_RIGHT = new THREE.Vector3(1, 0, 0);
 
     const lookTarget = new THREE.Vector3(0, flowerCenter.y, 0);
     const flowerRadius = flowerSphere.radius;
@@ -2495,24 +2931,44 @@
 
     let defaultOrbitDist = 6.5;
     let defaultElevation = THREE.MathUtils.degToRad(initialNarrow ? 12.5 : 13.5);
-    let minDistance = flowerRadius * 1.35;
+    let minDistance = flowerRadius * 0.45;
     let maxDistance = 9.0;
 
-    let targetAzimuth = INITIAL_ANGLE;
-    let currentAzimuth = INITIAL_ANGLE;
-    let targetElevation = defaultElevation;
-    let currentElevation = defaultElevation;
+    // Trackball state: camera offset Vector3 around lookTarget + quaternion orientation
+    const targetOffset = new THREE.Vector3(0, 0, defaultOrbitDist);
+    const currentOffset = new THREE.Vector3(0, 0, defaultOrbitDist);
+    const targetQuat = new THREE.Quaternion();
+    const currentQuat = new THREE.Quaternion();
+
+    // Scratch math objects (reused to avoid per-frame allocations)
+    const _qYaw = new THREE.Quaternion();
+    const _qPitch = new THREE.Quaternion();
+    const _qDragHoriz = new THREE.Quaternion();
+    const _qDragVert = new THREE.Quaternion();
+    const _qAutoOrbit = new THREE.Quaternion();
+    const _camRight = new THREE.Vector3();
+    const _camUp = new THREE.Vector3();
+    const _camOffsetDir = new THREE.Vector3();
+
     let targetDistance = defaultOrbitDist;
     let currentDistance = defaultOrbitDist;
+    let currentAzimuth = INITIAL_ANGLE;
     let orbitPhase = 0;
     let cameraInitialized = false;
 
-    function clampElevation(val) {
-      return Math.max(MIN_ELEVATION, Math.min(MAX_ELEVATION, val));
-    }
-
     function clampDistance(val) {
       return Math.max(minDistance, Math.min(maxDistance, val));
+    }
+
+    function setTrackballFromAngles(azimuth, elevation, outQuat, outOffset, dist) {
+      _qYaw.setFromAxisAngle(WORLD_UP, azimuth);
+      _qPitch.setFromAxisAngle(WORLD_RIGHT, -elevation);
+      outQuat.multiplyQuaternions(_qYaw, _qPitch).normalize();
+      outOffset.set(0, 0, 1).applyQuaternion(outQuat).multiplyScalar(dist);
+    }
+
+    function syncTargetOffsetLength() {
+      targetOffset.set(0, 0, 1).applyQuaternion(targetQuat).multiplyScalar(targetDistance);
     }
 
     function updateResponsiveCameraMetrics() {
@@ -2563,19 +3019,24 @@
       const prevDefaultDist = defaultOrbitDist;
       defaultOrbitDist = Math.max(distV, distH);
       defaultElevation = elevRad;
-      minDistance = flowerRadius * 1.35;
-      maxDistance = Math.max(defaultOrbitDist * 1.32, minDistance + 2.0);
+      // Allow traveling deep inside the bloom (~0.45x radius); far limit unchanged
+      minDistance = flowerRadius * 0.45;
+      maxDistance = Math.max(defaultOrbitDist * 1.32, flowerRadius * 1.35 + 2.0);
 
       if (!cameraInitialized) {
-        targetElevation = defaultElevation;
-        currentElevation = defaultElevation;
         targetDistance = defaultOrbitDist;
         currentDistance = defaultOrbitDist;
+        currentAzimuth = INITIAL_ANGLE;
+        setTrackballFromAngles(INITIAL_ANGLE, defaultElevation, targetQuat, targetOffset, targetDistance);
+        currentQuat.copy(targetQuat);
+        currentOffset.copy(targetOffset);
         cameraInitialized = true;
       } else {
         const ratio = prevDefaultDist > 0 ? targetDistance / prevDefaultDist : 1;
         targetDistance = clampDistance(defaultOrbitDist * ratio);
         currentDistance = clampDistance(currentDistance);
+        syncTargetOffsetLength();
+        currentOffset.set(0, 0, 1).applyQuaternion(currentQuat).multiplyScalar(currentDistance);
       }
 
       const shiftY = viewportHeight * 0.5 - stageCenterY; // positive shiftY shifts flower UP into clear stage
@@ -2583,8 +3044,8 @@
       camera.updateProjectionMatrix();
 
       // Sync depth-fade range tightly to the bounding sphere radius
-      sharedUniforms.uNearDepth.value = Math.max(0.25, currentDistance - flowerRadius * 0.90);
-      sharedUniforms.uFarDepth.value = currentDistance + flowerRadius * 0.95;
+      sharedUniforms.uNearDepth.value = Math.max(0.15, currentDistance - flowerRadius * 0.90);
+      sharedUniforms.uFarDepth.value = Math.max(sharedUniforms.uNearDepth.value + 0.8, currentDistance + flowerRadius * 0.95);
     }
 
     // -------------------------------------------------------------------------
@@ -2624,7 +3085,11 @@
       if (STILL_MODE) return;
       if (event.pointerType === 'mouse' && event.button !== 0) return;
 
-      activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+        pointerType: event.pointerType || 'mouse'
+      });
       lastInputTime = performance.now();
       canvas.classList.add('is-dragging');
 
@@ -2644,6 +3109,10 @@
     function onCanvasPointerMove(event) {
       const prev = activePointers.get(event.pointerId);
       if (!prev) return;
+      if (event.pointerType === 'mouse' && event.buttons === 0) {
+        onCanvasPointerUp(event);
+        return;
+      }
 
       const nx = event.clientX;
       const ny = event.clientY;
@@ -2654,25 +3123,56 @@
       lastInputTime = performance.now();
 
       if (activePointers.size === 1) {
-        const azScale = (Math.PI * 1.55) / Math.max(360, viewportMinDim);
-        const elScale = (Math.PI * 0.95) / Math.max(360, viewportHeight);
-        // Drag right turns the flower right (camera orbits left); drag down tilts view higher
-        targetAzimuth -= dx * azScale;
-        targetElevation = clampElevation(targetElevation + dy * elScale);
+        const rotScale = (Math.PI * 1.55) / Math.max(360, viewportMinDim);
+        const yawDelta = -dx * rotScale;
+        const pitchDelta = -dy * rotScale;
+
+        // Unclamped quaternion trackball: horizontal drag rotates around world up,
+        // vertical drag rotates around the camera's right axis (no polar clamp, no gimbal flip).
+        if (yawDelta !== 0) {
+          _qDragHoriz.setFromAxisAngle(WORLD_UP, yawDelta);
+          targetOffset.applyQuaternion(_qDragHoriz);
+          targetQuat.premultiply(_qDragHoriz);
+        }
+        if (pitchDelta !== 0) {
+          _camRight.set(1, 0, 0).applyQuaternion(targetQuat).normalize();
+          _qDragVert.setFromAxisAngle(_camRight, pitchDelta);
+          targetOffset.applyQuaternion(_qDragVert);
+          targetQuat.premultiply(_qDragVert);
+        }
+        targetQuat.normalize();
+        syncTargetOffsetLength();
       } else if (activePointers.size === 2) {
         const curDist = getTwoPointerDistance();
         if (prevPinchDist > 8 && curDist > 8) {
           const ratio = prevPinchDist / curDist;
           targetDistance = clampDistance(targetDistance * ratio);
+          syncTargetOffsetLength();
         }
         prevPinchDist = curDist;
       }
     }
 
     function onCanvasPointerUp(event) {
-      if (!activePointers.has(event.pointerId)) return;
-      activePointers.delete(event.pointerId);
+      let removed = activePointers.delete(event.pointerId);
+      if (!removed && event.pointerType === 'mouse' && (event.buttons === 0 || event.type === 'pointerup')) {
+        for (const [pid, info] of activePointers.entries()) {
+          if (info.pointerType === 'mouse') {
+            activePointers.delete(pid);
+            removed = true;
+          }
+        }
+      }
+      if (!removed) return;
+
       lastInputTime = performance.now();
+      try {
+        if (typeof canvas.hasPointerCapture === 'function' && canvas.hasPointerCapture(event.pointerId)) {
+          canvas.releasePointerCapture(event.pointerId);
+        }
+      } catch (_releaseErr) {
+        // Ignore release errors on synthetic or already-released captures
+      }
 
       if (activePointers.size === 2) {
         prevPinchDist = getTwoPointerDistance();
@@ -2698,6 +3198,7 @@
 
       const zoomRate = event.ctrlKey ? 0.005 : 0.0014;
       targetDistance = clampDistance(targetDistance * Math.exp(delta * zoomRate));
+      syncTargetOffsetLength();
       lastInputTime = performance.now();
     }
 
@@ -2706,6 +3207,8 @@
     canvas.addEventListener('pointerup', onCanvasPointerUp);
     canvas.addEventListener('pointercancel', onCanvasPointerUp);
     canvas.addEventListener('lostpointercapture', onCanvasPointerUp);
+    window.addEventListener('pointerup', onCanvasPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onCanvasPointerUp, { passive: true });
     canvas.addEventListener('wheel', onCanvasWheel, { passive: false });
     canvas.addEventListener('gesturestart', (event) => event.preventDefault());
 
@@ -2716,25 +3219,37 @@
     let motionScale = prefersReducedMotion ? 0.4 : 1;
 
     function updateCameraPose(dt, now) {
+      let appliedOrbitStep = 0;
       if (!STILL_MODE && dt > 0) {
         const isInteracting = activePointers.size > 0;
+        if (Number.isFinite(lastInputTime) && lastInputTime > now) {
+          lastInputTime = now;
+        }
         const idleMs = now - lastInputTime;
         let autoBlend = 0;
+        let orbitDt = dt;
         if (!isInteracting && idleMs >= IDLE_RESUME_DELAY_MS) {
-          const rampT = Math.min(1, (idleMs - IDLE_RESUME_DELAY_MS) / IDLE_RAMP_MS);
+          const pastDelayMs = idleMs - IDLE_RESUME_DELAY_MS;
+          const rampT = Math.min(1, pastDelayMs / IDLE_RAMP_MS);
           autoBlend = rampT * rampT * (3 - 2 * rampT);
+          if (Number.isFinite(lastInputTime)) {
+            orbitDt = Math.min(dt, Math.max(0, pastDelayMs * 0.001));
+          }
         }
 
-        if (autoBlend > 0) {
-          const orbitStep = AUTO_ORBIT_SPEED * dt * motionScale * autoBlend;
-          targetAzimuth += orbitStep;
-          orbitPhase += orbitStep;
+        if (autoBlend > 0 && orbitDt > 0) {
+          appliedOrbitStep = AUTO_ORBIT_SPEED * orbitDt * motionScale * autoBlend;
+          _qAutoOrbit.setFromAxisAngle(WORLD_UP, appliedOrbitStep);
+          targetQuat.premultiply(_qAutoOrbit).normalize();
+          currentQuat.premultiply(_qAutoOrbit).normalize();
+          syncTargetOffsetLength();
+          orbitPhase += appliedOrbitStep;
         }
 
-        const damp = 1 - Math.pow(1 - DAMPING_PER_FRAME, dt * 60);
-        currentAzimuth += (targetAzimuth - currentAzimuth) * damp;
-        currentElevation += (targetElevation - currentElevation) * damp;
+        const damp = Math.max(0, Math.min(1, 1 - Math.pow(1 - DAMPING_PER_FRAME, dt * 60)));
+        currentQuat.slerp(targetQuat, damp).normalize();
         currentDistance += (targetDistance - currentDistance) * damp;
+        currentOffset.set(0, 0, 1).applyQuaternion(currentQuat).multiplyScalar(currentDistance);
       }
 
       const zoomRange = Math.max(0.5, defaultOrbitDist - minDistance);
@@ -2747,25 +3262,441 @@
       const rollRad = THREE.MathUtils.degToRad(rollDeg);
 
       const dist = currentDistance * dollyFactor;
-      const cosElev = Math.cos(currentElevation);
-      const sinElev = Math.sin(currentElevation);
-      const horizR = dist * cosElev;
-      const camY = lookTarget.y + dist * sinElev + bob;
-
-      const sinAz = Math.sin(currentAzimuth);
-      const cosAz = Math.cos(currentAzimuth);
       const sinRoll = Math.sin(rollRad);
       const cosRoll = Math.cos(rollRad);
 
-      camera.up.set(cosAz * sinRoll, cosRoll, -sinAz * sinRoll);
-      camera.position.set(sinAz * horizR, camY, cosAz * horizR);
+      _camOffsetDir.set(0, 0, 1).applyQuaternion(currentQuat);
+      _camUp.set(0, 1, 0).applyQuaternion(currentQuat);
+      _camRight.set(1, 0, 0).applyQuaternion(currentQuat);
+
+      if (Math.hypot(_camOffsetDir.x, _camOffsetDir.z) > 1e-4) {
+        const rawAz = Math.atan2(_camOffsetDir.x, _camOffsetDir.z);
+        const deltaAz = Math.atan2(Math.sin(rawAz - currentAzimuth), Math.cos(rawAz - currentAzimuth));
+        currentAzimuth += deltaAz;
+      } else if (appliedOrbitStep !== 0) {
+        currentAzimuth += appliedOrbitStep;
+      }
+
+      camera.up
+        .copy(_camUp)
+        .multiplyScalar(cosRoll)
+        .addScaledVector(_camRight, sinRoll)
+        .normalize();
+      camera.position
+        .copy(lookTarget)
+        .addScaledVector(_camOffsetDir, dist)
+        .addScaledVector(_camUp, bob);
       camera.lookAt(lookTarget);
 
-      sharedUniforms.uNearDepth.value = Math.max(0.25, currentDistance - flowerRadius * 0.90);
-      sharedUniforms.uFarDepth.value = currentDistance + flowerRadius * 0.95;
+      sharedUniforms.uNearDepth.value = Math.max(0.15, currentDistance - flowerRadius * 0.90);
+      sharedUniforms.uFarDepth.value = Math.max(sharedUniforms.uNearDepth.value + 0.8, currentDistance + flowerRadius * 0.95);
     }
 
     updateResponsiveCameraMetrics();
+
+    // -------------------------------------------------------------------------
+    // On-Demand Level-of-Detail Hi-Res Texture Caches (Arabic + Foreign Cells)
+    // Runs on a separate 1-second timer, never inside the render loop hot path.
+    // Hard-capped LRU caches: max 4 Arabic phrases (~1024px tall, anisotropy 8)
+    // and max 2 foreign on-screen cell rebuilds (per-row 2D canvas shaping).
+    // -------------------------------------------------------------------------
+    const MAX_HIRES_PHRASES = 4;
+    const MAX_HIRES_FOREIGN_REBUILDS = 2;
+    const HIRES_ARABIC_SCALE = 1024 / 144; // ~1024px tall canvas
+    const HIRES_FOREIGN_SCALE = 6.0; // ~456px tall per cell (3.7x-4.3x base)
+    const HIRES_TRIGGER_MULT = 1.9;
+    const HIRES_RELEASE_MULT = 2.8;
+    const LOD_MIN_INTERVAL_MS = 1000;
+
+    const hiresPhraseCache = new Map(); // phraseIndex -> { texture, entry }
+    const hiresForeignCache = new Map(); // cacheKey -> { texture, items, spriteSet }
+    const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+    const _lodProjScreen = new THREE.Matrix4();
+    const _lodCamForward = new THREE.Vector3();
+    const _lodTmpProj = new THREE.Vector3();
+
+    let hiresCount = 0;
+    let activeForeignHiresKey = null;
+    let lastLodRunMs = 0;
+    let lastForeignBuildMs = 0;
+    let pendingForeignTimer = 0;
+
+    function syncHiresCount() {
+      hiresCount = hiresPhraseCache.size + hiresForeignCache.size;
+    }
+
+    function restoreSuppressedForeignSprites() {
+      if (!foreignState) return;
+      if (foreignState.suppressedIndices.size > 0) {
+        for (const spriteIndex of foreignState.suppressedIndices) {
+          foreignState.baseMesh.setMatrixAt(spriteIndex, foreignState.baseMatrices[spriteIndex]);
+        }
+        foreignState.suppressedIndices.clear();
+        foreignState.baseMesh.instanceMatrix.needsUpdate = true;
+      }
+      foreignState.hiresMesh.count = 0;
+      foreignState.hiresMesh.visible = false;
+      const baseAtlas = foreignState.getBaseAtlas();
+      if (baseAtlas && baseAtlas.texture) {
+        foreignState.hiresMat.uniforms.uMap.value = baseAtlas.texture;
+      }
+      activeForeignHiresKey = null;
+    }
+
+    function activateForeignHiresRebuild(cacheKey, rebuild) {
+      if (!foreignState || !rebuild) return;
+      if (activeForeignHiresKey === cacheKey && foreignState.hiresMesh.visible) return;
+
+      // Restore any previously suppressed instances before hiding the newly active ones
+      if (foreignState.suppressedIndices.size > 0) {
+        for (const spriteIndex of foreignState.suppressedIndices) {
+          foreignState.baseMesh.setMatrixAt(spriteIndex, foreignState.baseMatrices[spriteIndex]);
+        }
+        foreignState.suppressedIndices.clear();
+      }
+
+      const count = Math.min(MAX_FOREIGN_HIRES_CELLS, rebuild.items.length);
+      for (let slot = 0; slot < count; slot++) {
+        const item = rebuild.items[slot];
+        const spIdx = item.spriteIndex;
+        const sp = foreignState.sprites[spIdx];
+
+        foreignState.baseMesh.setMatrixAt(spIdx, ZERO_MATRIX);
+        foreignState.suppressedIndices.add(spIdx);
+
+        foreignState.hiresMesh.setMatrixAt(slot, foreignState.baseMatrices[spIdx]);
+        dummyColor.setRGB(sp.r * 0.84, sp.g * 0.84, sp.b * 0.84);
+        foreignState.hiresMesh.setColorAt(slot, dummyColor);
+        foreignState.hiresPhaseArray[slot] = sp.phase;
+        foreignState.hiresUvRectArray[slot * 4] = item.rect.u0;
+        foreignState.hiresUvRectArray[slot * 4 + 1] = item.rect.v0;
+        foreignState.hiresUvRectArray[slot * 4 + 2] = item.rect.uW;
+        foreignState.hiresUvRectArray[slot * 4 + 3] = item.rect.vH;
+      }
+
+      foreignState.hiresMat.uniforms.uMap.value = rebuild.texture;
+      foreignState.hiresMesh.count = count;
+      foreignState.hiresMesh.visible = count > 0;
+
+      foreignState.baseMesh.instanceMatrix.needsUpdate = true;
+      foreignState.hiresMesh.instanceMatrix.needsUpdate = true;
+      if (foreignState.hiresMesh.instanceColor) {
+        foreignState.hiresMesh.instanceColor.needsUpdate = true;
+      }
+      foreignState.hiresPhaseAttr.needsUpdate = true;
+      foreignState.hiresUvRectAttr.needsUpdate = true;
+      activeForeignHiresKey = cacheKey;
+    }
+
+    function clearForeignHiresCache() {
+      if (pendingForeignTimer) {
+        clearTimeout(pendingForeignTimer);
+        pendingForeignTimer = 0;
+      }
+      restoreSuppressedForeignSprites();
+      for (const cached of hiresForeignCache.values()) {
+        disposeTextureSafely(cached.texture);
+      }
+      hiresForeignCache.clear();
+      syncHiresCount();
+    }
+
+    function clearAllHiresCaches() {
+      for (const cached of hiresPhraseCache.values()) {
+        if (cached.entry && cached.entry.material && cached.entry.baseTexture) {
+          cached.entry.material.uniforms.uMap.value = cached.entry.baseTexture;
+        }
+        disposeTextureSafely(cached.texture);
+      }
+      hiresPhraseCache.clear();
+      clearForeignHiresCache();
+      syncHiresCount();
+    }
+
+    onForeignBaseRefreshed = () => {
+      clearForeignHiresCache();
+    };
+
+    function touchLruMap(map, key) {
+      if (!map.has(key)) return;
+      const value = map.get(key);
+      map.delete(key);
+      map.set(key, value);
+    }
+
+    function findNearestArabicPhrases(camPos, camForward, projScreenMat) {
+      const camX = camPos.x;
+      const camY = camPos.y;
+      const camZ = camPos.z;
+      const fwdX = camForward.x;
+      const fwdY = camForward.y;
+      const fwdZ = camForward.z;
+      const nearZ = camera.near;
+
+      const ranked = [];
+      for (let eIdx = 0; eIdx < phraseEntries.length; eIdx++) {
+        const entry = phraseEntries[eIdx];
+        const list = entry.sprites;
+        let bestOnScreenD2 = Infinity;
+        let bestInFrontD2 = Infinity;
+
+        for (let i = 0; i < list.length; i++) {
+          const sp = list[i];
+          const dx = sp.x - camX;
+          const dy = sp.y - camY;
+          const dz = sp.z - camZ;
+          const depth = dx * fwdX + dy * fwdY + dz * fwdZ;
+          if (depth <= nearZ) continue;
+
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < bestInFrontD2) {
+            bestInFrontD2 = d2;
+          }
+          if (d2 < bestOnScreenD2) {
+            _lodTmpProj.set(sp.x, sp.y, sp.z).applyMatrix4(projScreenMat);
+            if (
+              Math.abs(_lodTmpProj.x) <= 1.05 &&
+              Math.abs(_lodTmpProj.y) <= 1.05 &&
+              _lodTmpProj.z >= -1 &&
+              _lodTmpProj.z <= 1
+            ) {
+              bestOnScreenD2 = d2;
+            }
+          }
+        }
+
+        const score = bestOnScreenD2 < Infinity ? bestOnScreenD2 : bestInFrontD2 + 1000;
+        if (score < Infinity) {
+          ranked.push({ entry, score });
+        }
+      }
+
+      ranked.sort((a, b) => a.score - b.score);
+      return ranked;
+    }
+
+    function updateArabicHiresLod(camPos, camForward, projScreenMat) {
+      if (baseAtlasFailed || !phraseEntries.length) return;
+      const ranked = findNearestArabicPhrases(camPos, camForward, projScreenMat);
+      if (!ranked.length) return;
+
+      const topCount = Math.min(MAX_HIRES_PHRASES, ranked.length);
+      // Refresh LRU recency for already-cached top phrases (nearest touched last -> most recent)
+      for (let i = topCount - 1; i >= 0; i--) {
+        const idx = ranked[i].entry.phraseIndex;
+        if (hiresPhraseCache.has(idx)) {
+          touchLruMap(hiresPhraseCache, idx);
+        }
+      }
+
+      // Promote at most ONE uncached phrase from the top nearest phrases per tick
+      let targetEntry = null;
+      for (let i = 0; i < topCount; i++) {
+        if (!hiresPhraseCache.has(ranked[i].entry.phraseIndex)) {
+          targetEntry = ranked[i].entry;
+          break;
+        }
+      }
+      if (!targetEntry) return;
+
+      let hiAsset = null;
+      try {
+        hiAsset = createPhraseTexture(
+          targetEntry.phrase,
+          'rtl',
+          HIRES_ARABIC_SCALE,
+          8,
+          maxTextureSize,
+          targetEntry.aspect
+        );
+      } catch (_err) {
+        hiAsset = null;
+      }
+      if (!hiAsset || !hiAsset.texture) return;
+
+      // Enforce hard cap of 4 cached phrases: evict least-recently-used & drop back to base texture
+      while (hiresPhraseCache.size >= MAX_HIRES_PHRASES) {
+        const oldestKey = hiresPhraseCache.keys().next().value;
+        const oldest = hiresPhraseCache.get(oldestKey);
+        hiresPhraseCache.delete(oldestKey);
+        if (oldest) {
+          if (oldest.entry && oldest.entry.material && oldest.entry.baseTexture) {
+            oldest.entry.material.uniforms.uMap.value = oldest.entry.baseTexture;
+          }
+          disposeTextureSafely(oldest.texture);
+        }
+      }
+
+      targetEntry.material.uniforms.uMap.value = hiAsset.texture;
+      hiresPhraseCache.set(targetEntry.phraseIndex, {
+        texture: hiAsset.texture,
+        entry: targetEntry
+      });
+      syncHiresCount();
+    }
+
+    function findNearestOnScreenForeignSprites(camPos, camForward, projScreenMat) {
+      if (!foreignState) return [];
+      const camX = camPos.x;
+      const camY = camPos.y;
+      const camZ = camPos.z;
+      const fwdX = camForward.x;
+      const fwdY = camForward.y;
+      const fwdZ = camForward.z;
+      const nearZ = camera.near;
+      const maxRangeSq = Math.pow(flowerRadius * 1.65, 2);
+      const list = foreignState.sprites;
+      const hits = [];
+
+      for (let i = 0; i < list.length; i++) {
+        const sp = list[i];
+        const dx = sp.x - camX;
+        const dy = sp.y - camY;
+        const dz = sp.z - camZ;
+        const depth = dx * fwdX + dy * fwdY + dz * fwdZ;
+        if (depth <= nearZ) continue;
+
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > maxRangeSq) continue;
+
+        _lodTmpProj.set(sp.x, sp.y, sp.z).applyMatrix4(projScreenMat);
+        if (
+          Math.abs(_lodTmpProj.x) <= 1.05 &&
+          Math.abs(_lodTmpProj.y) <= 1.05 &&
+          _lodTmpProj.z >= -1 &&
+          _lodTmpProj.z <= 1
+        ) {
+          hits.push({ spriteIndex: i, foreignIdx: sp.foreignIdx, d2 });
+        }
+      }
+
+      hits.sort((a, b) => a.d2 - b.d2);
+      return hits.slice(0, MAX_FOREIGN_HIRES_CELLS);
+    }
+
+    function buildAndActivateForeignHires(candidates) {
+      if (!foreignState || baseAtlasFailed || !candidates.length) return;
+      if (document.hidden || currentDistance >= minDistance * HIRES_TRIGGER_MULT) return;
+
+      const sortedIds = candidates.map((c) => c.spriteIndex).sort((a, b) => a - b);
+      const cacheKey = sortedIds.join(',');
+      if (hiresForeignCache.has(cacheKey)) {
+        touchLruMap(hiresForeignCache, cacheKey);
+        activateForeignHiresRebuild(cacheKey, hiresForeignCache.get(cacheKey));
+        return;
+      }
+
+      const cellSpecs = candidates.map((c) => ({
+        spriteIndex: c.spriteIndex,
+        foreignIdx: c.foreignIdx,
+        entry: foreignState.rows[c.foreignIdx],
+        baseAspect: foreignState.baseAspects[c.spriteIndex]
+      }));
+
+      let rebuilt = null;
+      try {
+        rebuilt = createForeignHiresAtlas(cellSpecs, HIRES_FOREIGN_SCALE, 8, maxTextureSize);
+      } catch (_err) {
+        rebuilt = null;
+      }
+      if (!rebuilt || !rebuilt.texture) return;
+
+      lastForeignBuildMs = performance.now();
+      const spriteSet = new Set(sortedIds);
+      const record = { texture: rebuilt.texture, items: rebuilt.items, spriteSet };
+
+      // Activate new rebuild before disposing evicted texture so no shader ever samples a disposed texture
+      activateForeignHiresRebuild(cacheKey, record);
+
+      while (hiresForeignCache.size >= MAX_HIRES_FOREIGN_REBUILDS) {
+        const oldestKey = hiresForeignCache.keys().next().value;
+        const oldest = hiresForeignCache.get(oldestKey);
+        hiresForeignCache.delete(oldestKey);
+        if (oldest) {
+          disposeTextureSafely(oldest.texture);
+        }
+      }
+
+      hiresForeignCache.set(cacheKey, record);
+      syncHiresCount();
+    }
+
+    function updateForeignHiresLod(camPos, camForward, projScreenMat, now) {
+      if (!foreignState || baseAtlasFailed) return;
+      const candidates = findNearestOnScreenForeignSprites(camPos, camForward, projScreenMat);
+      if (!candidates.length) {
+        if (foreignState.hiresMesh.visible) {
+          restoreSuppressedForeignSprites();
+        }
+        return;
+      }
+
+      // Reuse an existing cached rebuild if it already covers all nearest on-screen foreign cells
+      for (const [key, cached] of hiresForeignCache.entries()) {
+        let coversAll = true;
+        for (let i = 0; i < candidates.length; i++) {
+          if (!cached.spriteSet.has(candidates[i].spriteIndex)) {
+            coversAll = false;
+            break;
+          }
+        }
+        if (coversAll) {
+          touchLruMap(hiresForeignCache, key);
+          activateForeignHiresRebuild(key, cached);
+          return;
+        }
+      }
+
+      if (now - lastForeignBuildMs < LOD_MIN_INTERVAL_MS - 50) return;
+
+      // Defer foreign canvas rebuild slightly so it never shares a frame with an Arabic rebuild
+      if (pendingForeignTimer) {
+        clearTimeout(pendingForeignTimer);
+      }
+      pendingForeignTimer = window.setTimeout(() => {
+        pendingForeignTimer = 0;
+        buildAndActivateForeignHires(candidates);
+      }, 160);
+    }
+
+    function runHiresLodTick() {
+      if (STILL_MODE || document.hidden || baseAtlasFailed || !cameraInitialized) return;
+      const now = performance.now();
+      if (now - lastLodRunMs < LOD_MIN_INTERVAL_MS - 50) return;
+      lastLodRunMs = now;
+
+      const hiresThreshold = minDistance * HIRES_TRIGGER_MULT;
+      if (currentDistance >= hiresThreshold) {
+        if (currentDistance > minDistance * HIRES_RELEASE_MULT && hiresCount > 0) {
+          clearAllHiresCaches();
+        }
+        return;
+      }
+
+      camera.updateMatrixWorld();
+      _lodProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      _lodCamForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+
+      updateArabicHiresLod(camera.position, _lodCamForward, _lodProjScreen);
+      updateForeignHiresLod(camera.position, _lodCamForward, _lodProjScreen, now);
+    }
+
+    const lodIntervalId = STILL_MODE ? 0 : window.setInterval(runHiresLodTick, LOD_MIN_INTERVAL_MS);
+
+    canvas.addEventListener('webglcontextlost', () => {
+      baseAtlasFailed = true;
+      clearAllHiresCaches();
+      if (lodIntervalId) {
+        clearInterval(lodIntervalId);
+      }
+    });
+
+    // Debug hook for verifying camera azimuth, distance and active hi-res texture cache count
+    window.__flowerDebug = {
+      azimuth: () => currentAzimuth,
+      distance: () => currentDistance,
+      hires: () => hiresCount
+    };
 
     // -------------------------------------------------------------------------
     // Render Loop (only ?still=1 stops motion; prefers-reduced-motion slows to
@@ -2794,22 +3725,23 @@
       }
     }
 
-    function animate(now) {
+    function animate(_rafNow) {
       if (isStaticMode()) {
         rafId = 0;
         return;
       }
+      const frameNow = performance.now();
       if (lastFrameTime === null) {
-        lastFrameTime = now;
+        lastFrameTime = frameNow;
       }
-      const dt = Math.min(0.1, Math.max(0, (now - lastFrameTime) * 0.001));
-      lastFrameTime = now;
+      const dt = Math.min(10.0, Math.max(0, (frameNow - lastFrameTime) * 0.001));
+      lastFrameTime = frameNow;
       elapsedTime += dt * motionScale;
 
       if (UI) {
         UI.highlightEditorPhrase(elapsedTime, !isCompactViewport);
       }
-      renderFrame(elapsedTime, dt, now);
+      renderFrame(elapsedTime, dt, frameNow);
       rafId = requestAnimationFrame(animate);
     }
 
@@ -2822,8 +3754,8 @@
         }
         renderFrame(0, 0, performance.now());
       } else if (!rafId) {
-        lastFrameTime = null;
-        renderFrame(elapsedTime, 0, performance.now());
+        lastFrameTime = performance.now();
+        renderFrame(elapsedTime, 0, lastFrameTime);
         rafId = requestAnimationFrame(animate);
       }
     }
@@ -2843,7 +3775,7 @@
         return;
       }
       if (isStaticMode()) return;
-      lastFrameTime = null;
+      lastFrameTime = performance.now();
       if (!rafId) {
         rafId = requestAnimationFrame(animate);
       }
