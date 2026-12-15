@@ -2547,7 +2547,11 @@
       varying float vFacing;
 
       void main() {
-        vec4 tex = texture2D(uMap, vUv);
+        vec2 uv = vUv;
+        if (!gl_FrontFacing) {
+          uv.x = 1.0 - uv.x;
+        }
+        vec4 tex = texture2D(uMap, uv);
         if (tex.a < 0.025) discard;
 
         // Glyph textures are pure white on transparent black; use vColor directly to avoid
@@ -2675,13 +2679,15 @@
           uniform float uFarDepth;
 
           varying vec2 vUv;
+          varying vec4 vUvRect;
           varying vec3 vColor;
           varying float vDepthFade;
           varying float vShimmer;
           varying float vFacing;
 
           void main() {
-            vUv = aUvRect.xy + uv * aUvRect.zw;
+            vUv = uv;
+            vUvRect = aUvRect;
             vColor = instanceColor;
 
             // Transform quad vertex directly in its 3D tangent plane via instanceMatrix
@@ -2717,6 +2723,39 @@
           }
         `;
 
+        const atlasFragmentShader = /* glsl */ `
+          uniform sampler2D uMap;
+          uniform float uAlpha;
+
+          varying vec2 vUv;
+          varying vec4 vUvRect;
+          varying vec3 vColor;
+          varying float vDepthFade;
+          varying float vShimmer;
+          varying float vFacing;
+
+          void main() {
+            vec2 uv = vUv;
+            if (!gl_FrontFacing) {
+              uv.x = 1.0 - uv.x;
+            }
+            vec4 tex = texture2D(uMap, vUvRect.xy + uv * vUvRect.zw);
+            if (tex.a < 0.025) discard;
+
+            // Glyph textures are pure white on transparent black; use vColor directly to avoid
+            // double-premultiplied mipmap darkening at distance while keeping crisp edges up close.
+            vec3 col = vColor * (vDepthFade * vShimmer * vFacing * 1.24);
+            // Hue-preserving soft highlight shoulder keeps dark shadows untouched while preventing white peak blowout
+            float peak = max(col.r, max(col.g, col.b));
+            if (peak > 0.82) {
+              float softPeak = 0.82 + 0.18 * (1.0 - exp(-(peak - 0.82) / 0.18));
+              col *= softPeak / peak;
+            }
+            float alpha = clamp(pow(tex.a, 0.50) * uAlpha, 0.0, 1.0);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `;
+
         const foreignMat = new THREE.ShaderMaterial({
           uniforms: {
             uMap: { value: foreignAtlas.texture },
@@ -2726,7 +2765,7 @@
             uAlpha: sharedUniforms.uAlpha
           },
           vertexShader: atlasVertexShader,
-          fragmentShader,
+          fragmentShader: atlasFragmentShader,
           transparent: true,
           depthWrite: false,
           depthTest: true,
@@ -2755,7 +2794,7 @@
             uAlpha: sharedUniforms.uAlpha
           },
           vertexShader: atlasVertexShader,
-          fragmentShader,
+          fragmentShader: atlasFragmentShader,
           transparent: true,
           depthWrite: false,
           depthTest: true,
