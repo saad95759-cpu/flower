@@ -768,6 +768,8 @@
   </script>
 </head>
 <body>
+  <!-- الأغنية: شيرين - على بالي، تبدأ من 0:22 وتتكرر تلقائياً -->
+  <audio id="love-song" src="3la-bali.mp3" loop preload="auto" playsinline></audio>
   <canvas id="scene-canvas" aria-label="وردة ثلاثية الأبعاد مكونة من عبارات عربية مضيئة"></canvas>
   <div class="scene-loading" id="scene-loading" role="status" aria-live="polite">بحمّل الوردة…</div>
 
@@ -825,6 +827,10 @@
 
     <!-- Minimal floating controls: color mood, bloom pulse/reset, cinema mode -->
     <nav class="quick-controls" aria-label="أدوات العرض">
+      <button type="button" class="ctrl-pill" id="btn-music" aria-pressed="false" title="تشغيل أو إيقاف الأغنية">
+        <svg class="ctrl-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span id="music-label">تشغيل الأغنية</span>
+      </button>
       <button type="button" class="ctrl-pill" id="btn-mood" title="تغيير لون الإضاءة">
         <span class="mood-dot" id="mood-dot" aria-hidden="true"></span>
         <span id="mood-label">وردة قرمزية</span>
@@ -5051,6 +5057,84 @@
 
     syncMotionState();
     } // end sceneInit
+  </script>
+  <!-- تشغيل الأغنية: محاولة تلقائية عند التحميل، ثم أول لمسة في الصفحة لو المتصفح منع -->
+  <script>
+    (function initFlowerMusic() {
+      const audio = document.getElementById('love-song');
+      const btn = document.getElementById('btn-music');
+      const label = document.getElementById('music-label');
+      if (!audio) return;
+
+      let started = false;
+      let userStopped = false;
+
+      function setPlayingUI(playing) {
+        if (btn) btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+        if (label) label.textContent = playing ? 'إيقاف الأغنية' : 'تشغيل الأغنية';
+      }
+
+      function tryPlay() {
+        let result;
+        try {
+          result = audio.play();
+        } catch (_err) {
+          return Promise.resolve(false);
+        }
+        if (result && typeof result.then === 'function') {
+          return result.then(function () { started = true; return true; })
+            .catch(function () { return false; });
+        }
+        started = true;
+        return Promise.resolve(true);
+      }
+
+      // 1) محاولة تشغيل حقيقية بالصوت عند تحميل الصفحة
+      tryPlay();
+
+      // بعض المتصفحات ترفض التشغيل قبل وصول بيانات الملف، فنجرب مرة أخرى عند الجاهزية
+      audio.addEventListener('canplay', function onReady() {
+        if (!started && !userStopped && audio.paused) tryPlay();
+      });
+
+      // 2) لو منع المتصفح التشغيل التلقائي: نبدأ مع أول تفاعل حقيقي في أي مكان بالصفحة
+      const gestureEvents = ['pointerdown', 'touchstart', 'keydown', 'wheel'];
+      function onFirstInteraction(event) {
+        if (btn && event.target && btn.contains(event.target)) {
+          removeGestureListeners();
+          return;
+        }
+        if (!userStopped && audio.paused) tryPlay();
+        removeGestureListeners();
+      }
+      function removeGestureListeners() {
+        gestureEvents.forEach(function (name) {
+          window.removeEventListener(name, onFirstInteraction, true);
+        });
+      }
+      gestureEvents.forEach(function (name) {
+        window.addEventListener(name, onFirstInteraction, { capture: true, passive: true });
+      });
+
+      audio.addEventListener('play', function () { setPlayingUI(true); });
+      audio.addEventListener('pause', function () { setPlayingUI(false); });
+
+      if (btn) {
+        btn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          removeGestureListeners();
+          if (audio.paused) {
+            userStopped = false;
+            tryPlay();
+          } else {
+            userStopped = true;
+            audio.pause();
+            audio.currentTime = 0;
+            setPlayingUI(false);
+          }
+        });
+      }
+    })();
   </script>
 </body>
 </html>
