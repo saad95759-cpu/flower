@@ -10,7 +10,7 @@
     window.BIRTHDAY_CONFIG = {
       // بيانات الهدية: غيّر الاسم والرسالة هنا فقط، وسيب علامات الاقتباس زي ما هي
       recipient: 'أماني', // اسم صاحبة عيد الميلاد
-      message: 'كل سنة وإنتِ طيبة يا أجمل وردة في حياتي. بتمنالك سنة حلوة زي ضحكتك.', // رسالة التهنئة
+      message: 'وأنا الذي مهما نظرتُ إلى جَمالكِ لا أمَلُّ، وإذا ضَحكتِ يَفُوحُ في الأجواءِ نِسرينٌ وفُلُّ\nأنتِ النعيمُ لقلبي والعذابُ لهُ، فما أمرَّكِ في قلبي وأحلاكِ\nحتّى الورود أبّت إلا أن تشاركني أحاسيسي الصّادقة، فكتبت لكِ أجمل، وأرقّ كلمةٍ يتبادلها العشّاق، أحبّكِ أقولّها بكلّ لغات العالم\nمحبتش ولا هحب غيرك ف الدنيا\nبوعدك بدا', // رسالة التهنئة
       sender: 'سعد' // اختياري: اسم المُهدي (اتركه فارغاً '' لإخفائه)
     };
   </script>
@@ -598,8 +598,9 @@
     }
 
     .caption-message {
-      font-size: 11px;
+      font-size: 10.5px;
       line-height: 1.45;
+      white-space: pre-line;
       color: #d6dcef;
       margin-bottom: 3px;
     }
@@ -730,6 +731,7 @@
 
       .caption-message {
         font-size: 13.5px;
+        line-height: 1.5;
         margin-bottom: 5px;
       }
 
@@ -856,7 +858,7 @@
       <!-- Bottom birthday caption -->
       <footer class="editor-card caption-panel" aria-label="رسالة عيد الميلاد">
         <div class="caption-title">
-          <span>عيد ميلاد سعيد يا</span>
+          <span>قلبي كله</span>
           <span class="caption-name" id="caption-recipient" dir="auto"></span>
         </div>
         <p class="caption-message" id="caption-message" dir="auto"></p>
@@ -1044,7 +1046,7 @@
       if (messageEl) messageEl.textContent = MESSAGE;
       if (senderEl) {
         if (SENDER_NAME) {
-          senderEl.textContent = `بكل حب، ${SENDER_NAME}`;
+          senderEl.textContent = `من اللي بيحبك، ${SENDER_NAME}`;
           senderEl.hidden = false;
         } else {
           senderEl.textContent = '';
